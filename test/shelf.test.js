@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { deflateRawSync } from 'node:zlib';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
+process.env.DATA_DIR = dir;
+const { createApp } = await import('../src/app.js');
+const { setPassword } = await import('../src/auth.js');
+const { formatRange, parseRange } = await import('../src/games.js');
+const { inspectJar } = await import('../src/jar.js');
+const { markdown } = await import('../src/markdown.js');
+const { openStore } = await import('../src/store.js');
+
+/** A one-file zip, enough to look like a plugin. */
+function zip(name, text) {
+  const n = Buffer.from(name), raw = Buffer.from(text), d = deflateRawSync(raw), local = Buffer.alloc(30), mid = Buffer.alloc(46), end = Buffer.alloc(22);
+  local.writeUInt32LE(0x04034b50); local.writeUInt16LE(8, 8); local.writeUInt32LE(d.length, 18); local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(n.length, 26);
+  mid.writeUInt32LE(0x02014b50); mid.writeUInt16LE(8, 10); mid.writeUInt32LE(d.length, 20); mid.writeUInt32LE(raw.length, 24); mid.writeUInt16LE(n.length, 28);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10); end.writeUInt32LE(46 + n.length, 12); end.writeUInt32LE(30 + n.length + d.length, 16);
+  return Buffer.concat([local, n, d, mid, n, end]);
+}
+const jar = v => zip('plugin.yml', `name: Demo\nversion: '${v}'\napi-version: '1.21.8'\n`);
+
+let store, server, base, token;
+const call = (method, at, body, headers = {}) => fetch(base + at, { method, body, headers, redirect: 'manual' });
+const api = (method, at, body) => call(method, `/api/v1/projects/${at}`, body, { authorization: `Bearer ${token}` });
+
+before(async () => {
+  store = openStore(dir);
+  setPassword('test-password');
+  token = store.newToken('test');
+  for (const slug of ['demo', 'hidden']) store.saveProject(null, { slug, name: slug, type: 'plugin', categories: ['economy'], published: slug === 'demo', summary_ja: 'お店' });
+  server = http.createServer(createApp(store));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => { server.close(); server.closeAllConnections(); store.close(); fs.rmSync(dir, { recursive: true }); });
+
+test('Minecraft versions read and write as ranges', () => {
+  assert.equal(formatRange(parseRange('1.21.8-26.3')), '1.21.8–26.3');
+  assert.equal(formatRange(['1.20.6', '26.3', '26.2']), '1.20.6, 26.2–26.3');
+  assert.throws(() => parseRange('1.21.8-9.9'), RangeError);
+  assert.throws(() => parseRange('<script>'), RangeError);
+});
+
+test('Markdown never lets HTML or script links through', () => {
+  assert.equal(markdown('<img src=x onerror=alert(1)>'), '<p>&lt;img src=x onerror=alert(1)&gt;</p>');
+  assert.ok(!markdown('[a](javascript:alert(1))').includes('href'));
+  assert.ok(!markdown('[a](//evil.example)').includes('href'));
+  assert.match(markdown('[a](https://x.example/"onclick="x)'), /href="https:\/\/x\.example\/&quot;onclick=&quot;x"/);
+  assert.equal(markdown('**a** `b|<c>`'), '<p><strong>a</strong> <code>b|&lt;c&gt;</code></p>');
+  assert.equal(markdown('- a\n  - b\n- c'), '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>');
+  assert.match(markdown('| a | b |\n|---|---|\n| `x\\|y` | 2 |'), /<td><code>x\|y<\/code><\/td><td>2<\/td>/);
+  assert.equal(markdown('日本語の\n文章'), '<p>日本語の文章</p>');
+});
+
+test('A jar tells its version and server', () => {
+  assert.deepEqual(inspectJar(jar('1.2.3')), { name: 'Demo', version: '1.2.3', loaders: ['paper', 'purpur'], oldest: '1.21.8' });
+  assert.deepEqual(inspectJar(Buffer.from('not a zip')).loaders, []);
+});
+
+test('A release goes from upload to download, and counts once per visitor', async () => {
+  assert.equal((await call('PUT', '/api/v1/projects/demo/versions/1.0.0/files/Demo-1.0.0.jar', jar('1.0.0'))).status, 401);
+  const up = await api('PUT', 'demo/versions/1.0.0/files/Demo-1.0.0.jar?mc=1.21.8-26.3', jar('1.0.0'));
+  assert.equal(up.status, 201);
+  assert.deepEqual((await up.json()).loaders, ['paper', 'purpur']);
+  const file = '/files/demo/1.0.0/Demo-1.0.0.jar';
+  assert.equal((await call('GET', file)).status, 404, 'a draft is not served');
+  assert.equal((await api('PATCH', 'demo/versions/1.0.0', JSON.stringify({ published: true, changelog_ja: '最初の版' }))).status, 200);
+  for (let i = 0; i < 2; i++) {
+    const r = await call('GET', file);
+    assert.match(r.headers.get('content-disposition'), /^attachment/);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), jar('1.0.0'));
+  }
+  const p = await (await call('GET', '/api/v1/projects/demo')).json();
+  assert.equal(p.downloads, 1);
+  assert.equal((await api('PUT', 'demo/versions/1.0.0/files/Demo-1.0.0.jar', jar('9'))).status, 409, 'a published file cannot be swapped');
+  assert.equal((await call('GET', '/api/v1/projects/demo/latest?mc=26.3&on=paper')).status, 200);
+  assert.equal((await call('GET', '/api/v1/projects/demo/latest?mc=1.20.6&on=paper')).status, 404);
+});
+
+test('A version without files cannot be published', async () => {
+  assert.throws(() => store.saveVersion(store.project('demo'), '2.0.0', { published: true }), /add a file/);
+});
+
+test('Drafts stay hidden from visitors', async () => {
+  for (const at of ['/p/hidden', '/en/p/hidden', '/api/v1/projects/hidden']) assert.equal((await call('GET', at)).status, 404);
+  assert.ok(!(await (await call('GET', '/')).text()).includes('/p/hidden'));
+  assert.ok((await (await call('GET', '/?q=%E3%81%8A%E5%BA%97&mc=26.3&on=paper')).text()).includes('/p/demo'));
+  assert.ok(!(await (await call('GET', '/?mc=1.20.6')).text()).includes('/p/demo'));
+});
+
+test('Only the owner gets into the admin pages, and only from our own site', async () => {
+  const f = (origin, password) => call('POST', '/admin/login', new URLSearchParams({ password }), origin ? { origin } : {});
+  assert.equal((await call('GET', '/admin')).headers.get('location'), '/admin/login');
+  assert.equal((await f('https://evil.example', 'test-password')).status, 403);
+  assert.equal((await f('', 'test-password')).status, 403);
+  assert.equal((await f(base, 'wrong')).status, 401);
+  const ok = await f(base, 'test-password'), cookie = ok.headers.get('set-cookie').split(';')[0];
+  assert.equal(ok.status, 303);
+  assert.equal((await call('GET', '/admin', undefined, { cookie })).status, 200);
+  assert.equal((await call('GET', '/p/hidden', undefined, { cookie })).status, 200);
+  assert.equal((await call('POST', '/admin/p/demo/delete', '', { cookie, origin: 'https://evil.example' })).status, 403);
+  const image = await call('PUT', '/admin/p/demo/icon', '<svg onload=alert(1)>', { cookie, origin: base });
+  assert.equal(image.status, 400);
+  for (let i = 0; i < 8; i++) await f(base, 'wrong');
+  assert.equal((await f(base, 'test-password')).status, 429);
+});

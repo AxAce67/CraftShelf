@@ -1,0 +1,267 @@
+// Takes each request to the right page, file or API call.
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from './config.js';
+import * as admin from './admin.js';
+import { checkPassword, hasPassword, limiter } from './auth.js';
+import { compareVersions, parseRange } from './games.js';
+import { inspectJar } from './jar.js';
+import { markdown } from './markdown.js';
+import { Bad } from './store.js';
+import * as views from './views.js';
+
+const ASSETS = path.join(import.meta.dirname, '..', 'public');
+const MIME = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+const imageType = b => b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) ? 'image/png' : b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg'
+  : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : b.toString('latin1', 0, 4) === 'GIF8' ? 'image/gif' : null;
+const head = (file, n = 16) => { const fd = fs.openSync(file); try { const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, 0); return b; } finally { fs.closeSync(fd); } };
+
+async function body(req, max = 1 << 20) {
+  const parts = []; let n = 0;
+  for await (const c of req) { if ((n += c.length) > max) throw new Bad('too big', 413); parts.push(c); }
+  return Buffer.concat(parts).toString('utf8');
+}
+/** A form's fields. A checkbox that is off is missing, so callers name the fields they expect. */
+async function form(req) {
+  const f = new URLSearchParams(await body(req, 2 << 20));
+  return { get: k => f.get(k) ?? '', all: k => f.getAll(k), has: k => f.has(k), ...Object.fromEntries(f) };
+}
+
+export function createApp(store) {
+  const tries = limiter(8, 15 * 60e3), counted = new Map();
+  const salt = randomBytes(16);
+
+  const ipOf = req => (config.ipHeader && String(req.headers[config.ipHeader] ?? '').split(',')[0].trim()) || req.socket.remoteAddress || '';
+  const cookie = req => /(?:^|;\s*)shelf=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+  const secure = config.url.startsWith('https:') ? '; Secure' : '';
+
+  const send = (res, status, type, data, headers = {}) => { res.writeHead(status, { 'content-type': type, ...headers }); res.end(data); };
+  const page = (res, h, status = 200) => send(res, status, 'text/html; charset=utf-8', String(h), { 'cache-control': 'no-cache' });
+  const json = (res, o, status = 200) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(o), { 'cache-control': 'no-cache' });
+  const go = (res, to) => { res.writeHead(303, { location: to }); res.end(); };
+
+  /** One visitor counts once a day for each file, so repeated clicks do not raise the number. */
+  function firstToday(req, file) {
+    const today = new Date().toISOString().slice(0, 10);
+    if (!counted.has(today)) { counted.clear(); counted.set(today, new Set()); }
+    const key = createHash('sha256').update(salt).update(`${ipOf(req)} ${file.id}`).digest('base64').slice(0, 16), seen = counted.get(today);
+    return !seen.has(key) && seen.size < 1e6 && !!seen.add(key);
+  }
+
+  function download(req, res, slug, number, name, isAdmin) {
+    const p = store.project(slug, { drafts: isAdmin }), v = p?.versions.find(v => v.number === number), f = v?.files.find(f => f.name === name);
+    if (!f) return false;
+    const headers = {
+      'content-length': f.size, 'content-disposition': `attachment; filename="${f.name}"`, etag: `"${f.sha256}"`,
+      'cache-control': 'private, no-cache', // a cached copy would not be counted
+    };
+    if (req.headers['if-none-match'] === headers.etag) { res.writeHead(304, { etag: headers.etag }); res.end(); return true; }
+    res.writeHead(200, { 'content-type': name.endsWith('.jar') ? 'application/java-archive' : 'application/zip', ...headers });
+    if (req.method === 'HEAD') { res.end(); return true; }
+    if (!isAdmin && firstToday(req, f)) store.countDownload(p, f);
+    fs.createReadStream(store.blobPath(f.sha256)).on('error', () => res.destroy()).pipe(res);
+    return true;
+  }
+
+  /** Keeps an uploaded jar and adds it to a version, filling in what the sender left out. */
+  async function takeFile(req, p, { number, name, loaders, games, channel }) {
+    const kept = await store.keep(req);
+    const info = kept.size < 64 << 20 ? inspectJar(fs.readFileSync(store.blobPath(kept.hash))) : { loaders: [] };
+    number ||= info.version;
+    if (!number) throw new Bad('ファイルから番号を読み取れませんでした（the version number is needed）');
+    const l = loaders?.length ? loaders : info.loaders;
+    const all = store.allGames();
+    // Same server type in an earlier version: most likely the same Minecraft versions too.
+    const before = p.versions.flatMap(v => v.files).find(f => f.loaders.some(x => l.includes(x)));
+    const g = games ? parseRange(games, all) : before && !/\+\d/.test(name) ? before.games : info.oldest ? all.filter(v => compareVersions(v, info.oldest) >= 0) : all.slice(-1);
+    return store.tx(() => {
+      const existing = p.versions.find(v => v.number === number);
+      if (existing?.published && !existing.files.some(f => f.name === name && f.sha256 === kept.hash) && existing.files.some(f => f.name === name)) throw new Bad('この版にはもう同じ名前のファイルがあります', 409);
+      const v = store.saveVersion(p, number, existing ? {} : { channel: channel ?? (/^0\.|beta/i.test(number) ? 'beta' : /alpha/i.test(number) ? 'alpha' : 'release') });
+      return { version: v, file: store.addFile(v, { name, ...kept, loaders: l.length ? l : ['paper'], games: g }) };
+    });
+  }
+
+  const shape = p => ({
+    slug: p.slug, name: p.name, type: p.type, categories: p.categories, summary: { ja: p.summary_ja, en: p.summary_en }, license: p.license,
+    url: `${config.url}/p/${p.slug}`, icon: p.icon && `${config.url}/media/${p.icon}`, source: p.source_url || null, downloads: p.downloads,
+    loaders: p.loaders, game_versions: p.games, updated: p.updated, latest: p.latest && shapeVersion(p, p.latest),
+  });
+  const shapeVersion = (p, v) => ({
+    number: v.number, channel: v.channel, published: !!v.published, date: v.date, changelog: { ja: v.changelog_ja, en: v.changelog_en }, url: `${config.url}/p/${p.slug}/v/${encodeURIComponent(v.number)}`,
+    files: v.files.map(f => ({ name: f.name, size: f.size, sha256: f.sha256, loaders: f.loaders, game_versions: f.games, downloads: f.downloads, url: config.url + views.fileUrl(p, v, f) })),
+  });
+
+  async function api(req, res, parts, url) {
+    const auth = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+    const reading = req.method === 'GET' || req.method === 'HEAD';
+    if (!reading || auth) {
+      const ip = `api ${ipOf(req)}`;
+      if (tries.blocked(ip)) throw new Bad('too many tries', 429);
+      if (!auth || !store.useToken(auth)) { tries.hit(ip); throw new Bad('a valid token is needed', 401); }
+    }
+    const [what, slug, versions, number, files] = parts;
+    if (what !== 'projects') throw new Bad('not found', 404);
+    if (!slug) { if (!reading) throw new Bad('method not allowed', 405); return json(res, { projects: store.projects().map(p => shape(p)) }); }
+    const p = store.project(slug, { drafts: !!auth });
+    if (!p) throw new Bad('not found', 404);
+    if (reading) {
+      if (!versions) return json(res, shape(p));
+      if (versions === 'latest') {
+        const hit = views.choose(p, url.searchParams.get('mc'), url.searchParams.get('on'));
+        if (!hit) throw new Bad('not found', 404);
+        return json(res, { ...shapeVersion(p, { ...hit.v, files: [hit.f] }) });
+      }
+      if (versions !== 'versions') throw new Bad('not found', 404);
+      if (!number) return json(res, { versions: p.versions.map(v => shapeVersion(p, v)) });
+      const v = p.versions.find(v => v.number === number);
+      if (!v) throw new Bad('not found', 404);
+      return json(res, shapeVersion(p, v));
+    }
+    if (versions !== 'versions' || !number) throw new Bad('not found', 404);
+    if (req.method === 'PUT' && files === 'files' && parts[5]) {
+      const g = k => url.searchParams.get(k);
+      const { file } = await takeFile(req, p, { number, name: parts[5], loaders: g('loaders')?.split(',').filter(Boolean), games: g('mc'), channel: g('channel') ?? undefined });
+      return json(res, { name: file.name, sha256: file.sha256, loaders: file.loaders, game_versions: file.games }, 201);
+    }
+    if (req.method === 'PATCH' && !files) {
+      let d; try { d = JSON.parse(await body(req)); } catch (e) { if (e instanceof Bad) throw e; throw new Bad('not JSON'); }
+      if (!d || typeof d !== 'object') throw new Bad('not JSON');
+      store.tx(() => store.saveVersion(p, number, { channel: d.channel, changelog_ja: d.changelog_ja, changelog_en: d.changelog_en, published: d.published, date: d.date }, { create: false }));
+      const now = store.project(slug, { drafts: true });
+      return json(res, shapeVersion(now, now.versions.find(v => v.number === number)));
+    }
+    throw new Bad('method not allowed', 405);
+  }
+
+  async function adminPages(req, res, parts, url, c) {
+    const post = req.method === 'POST' || req.method === 'PUT';
+    if (parts[0] === 'login') {
+      if (!post) return c.admin ? go(res, '/admin') : page(res, admin.loginPage(c, !hasPassword() && 'パスワードがまだありません。npm run password で決めてください。'));
+      const ip = ipOf(req);
+      if (tries.blocked(ip)) return page(res, admin.loginPage(c, '間違いが続いたので、15 分ほど待ってください。'), 429);
+      if (!checkPassword((await form(req)).get('password'))) { tries.hit(ip); return page(res, admin.loginPage(c, 'パスワードが違います。'), 401); }
+      tries.clear(ip);
+      res.setHeader('set-cookie', `shelf=${store.newSession()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
+      return go(res, '/admin');
+    }
+    if (!c.admin) { if (req.method === 'PUT') throw new Bad('ログインし直してください', 401); return go(res, '/admin/login'); }
+    if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.recentDownloads));
+    if (parts[0] === 'logout' && post) { store.endSession(cookie(req)); res.setHeader('set-cookie', 'shelf=; Path=/; Max-Age=0'); return go(res, '/'); }
+    if (parts[0] === 'preview' && post) return send(res, 200, 'text/html; charset=utf-8', markdown(await body(req)));
+    if (parts[0] === 'tokens') {
+      let fresh;
+      if (post) { const f = await form(req); if (f.has('delete')) store.deleteToken(Number(f.get('delete'))); else fresh = store.newToken(f.get('name')); }
+      return page(res, admin.tokensPage(c, store.tokens(), fresh));
+    }
+    const project = f => ({ ...f, categories: f.all('categories'), published: f.has('published') });
+    if (parts[0] === 'new') return post ? go(res, `/admin/p/${store.saveProject(null, project(await form(req)))}`) : page(res, admin.projectForm(c, null));
+    if (parts[0] !== 'p') return notFound(res, c);
+    const p = store.project(parts[1], { drafts: true });
+    if (!p) return notFound(res, c);
+    const at = `/admin/p/${p.slug}`, [, , what, number, act] = parts;
+
+    if (req.method === 'PUT') { // uploads sent by admin.js: the body is the file
+      const name = decodeURIComponent(String(req.headers['x-name'] ?? ''));
+      if (what === 'icon' || what === 'image') {
+        const { hash } = await store.keep(req, 10 << 20);
+        if (!imageType(head(store.blobPath(hash)))) throw new Bad('PNG、JPEG、WebP、GIF の画像を選んでください');
+        if (what === 'icon') store.setIcon(p.id, hash); else store.addImage(p.id, hash);
+        return json(res, { to: at });
+      }
+      if (what === 'file') { const { version } = await takeFile(req, p, { number: url.searchParams.get('number') || undefined, name }); return json(res, { to: `${at}/v/${encodeURIComponent(version.number)}` }); }
+      throw new Bad('not found', 404);
+    }
+    if (!what) return post ? go(res, `/admin/p/${store.saveProject(p.slug, project(await form(req)))}`) : page(res, admin.projectForm(c, p));
+    if (what === 'delete' && post) { store.deleteProject(p.slug); return go(res, '/admin'); }
+    if (what === 'image' && post) {
+      const f = await form(req), id = Number(f.get('id'));
+      if (!p.images.some(i => i.id === id)) throw new Bad('not found', 404);
+      if (f.has('delete')) store.deleteImage(id); else store.captionImage(id, f.get('caption_ja'), f.get('caption_en'));
+      return go(res, at);
+    }
+    const v = what === 'v' && p.versions.find(v => v.number === number);
+    if (!v) return notFound(res, c);
+    const here = `${at}/v/${encodeURIComponent(v.number)}`;
+    if (!act) {
+      if (!post) return page(res, admin.versionForm(c, p, v, store.allGames()));
+      const f = await form(req);
+      store.tx(() => store.saveVersion(p, v.number, { channel: f.get('channel'), changelog_ja: f.get('changelog_ja'), changelog_en: f.get('changelog_en'), published: f.has('published') }));
+      return go(res, here);
+    }
+    if (act === 'delete' && post) { store.deleteVersion(v.id); return go(res, at); }
+    if (act === 'file' && post) {
+      const f = await form(req), file = v.files.find(x => x.id === Number(f.get('id')));
+      if (!file) throw new Bad('not found', 404);
+      if (f.has('delete')) store.deleteFile(file.id);
+      else store.addFile(v, { name: file.name, size: file.size, hash: file.sha256, loaders: f.all('loaders'), games: parseRange(f.get('games').replace(/–/g, '-'), store.allGames()) });
+      return go(res, here);
+    }
+    return notFound(res, c);
+  }
+
+  const notFound = (res, c) => page(res, views.messagePage(c, c.t('ページがありません', 'Page not found'), c.t('アドレスが変わったか、公開が終わったのかもしれません。', 'It may have moved or been taken down.')), 404);
+
+  function publicPages(req, res, parts, url, c) {
+    const [a, slug, tab, number] = parts, drafts = c.admin;
+    if (!a) return page(res, views.listPage(c, store.projects({ drafts }), store.allGames()));
+    if (a === 'updates' && !slug) return page(res, views.updatesPage(c, store.projects()));
+    if (a === 'feed.xml' && !slug) return send(res, 200, 'application/atom+xml; charset=utf-8', String(views.feed(c, store.projects())));
+    if (a === 'p' && slug && parts.length <= 4) {
+      const p = store.project(slug, { drafts });
+      if (!p) return notFound(res, c);
+      const games = store.allGames();
+      if (!tab) return page(res, views.projectPage(c, p, games, 'about'));
+      if ((tab === 'versions' || tab === 'images') && !number) return page(res, views.projectPage(c, p, games, tab));
+      const v = tab === 'v' && p.versions.find(v => v.number === number);
+      if (v) return page(res, views.projectPage(c, p, games, 'versions', v));
+    }
+    return notFound(res, c);
+  }
+
+  return async (req, res) => {
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
+    res.setHeader('content-security-policy', CSP);
+    let c, isApi = false;
+    try {
+      const url = new URL(req.url, 'http://x');
+      let parts; try { parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { throw new Bad('bad address'); }
+      const isAdmin = store.hasSession(cookie(req)), lang = parts[0] === 'en' ? 'en' : 'ja';
+      c = views.context({ lang, admin: isAdmin, url });
+      if (lang === 'en') parts.shift();
+      const reading = req.method === 'GET' || req.method === 'HEAD';
+      if (parts[0] === 'api' && parts[1] === 'v1') { isApi = true; return await api(req, res, parts.slice(2), url); }
+      if (parts[0] === 'admin') {
+        res.setHeader('cache-control', 'no-store');
+        isApi = req.method === 'PUT';
+        // Changes are only taken from our own pages.
+        if (!reading && new URL(req.headers.origin ?? 'http://none').host !== req.headers.host) throw new Bad('別のサイトからの操作は受け付けません', 403);
+        return await adminPages(req, res, parts.slice(1), url, c);
+      }
+      if (!reading) throw new Bad('method not allowed', 405);
+      if (parts[0] === 'assets' && parts.length === 2 && /^[\w.-]+$/.test(parts[1])) {
+        const file = path.join(ASSETS, parts[1]), type = MIME[path.extname(file)];
+        if (type && fs.existsSync(file)) return send(res, 200, type, fs.readFileSync(file), { 'cache-control': 'public, max-age=300' });
+      }
+      if (parts[0] === 'media' && parts.length === 2 && store.isImage(parts[1])) {
+        const data = fs.readFileSync(store.blobPath(parts[1]));
+        return send(res, 200, imageType(data) ?? 'application/octet-stream', data, { 'cache-control': 'public, max-age=31536000, immutable' });
+      }
+      if (parts[0] === 'files' && parts.length === 4 && download(req, res, parts[1], parts[2], parts[3], isAdmin)) return;
+      if (parts[0] === 'health') return send(res, 200, 'text/plain', 'ok');
+      return publicPages(req, res, parts, url, c);
+    } catch (e) {
+      const known = e instanceof Bad || e instanceof RangeError, status = e.status ?? (known ? 400 : 500);
+      if (!known) console.error(new Date().toISOString(), req.method, req.url, e);
+      if (res.headersSent) return res.destroy();
+      const message = known ? e.message : 'サーバーで問題が起きました';
+      if (!req.complete) res.setHeader('connection', 'close');
+      if (isApi || !c) return json(res, { error: message }, status);
+      return page(res, views.messagePage(c, c.t('うまくいきませんでした', 'Something went wrong'), message), status);
+    }
+  };
+}

@@ -1,0 +1,59 @@
+// Minecraft versions, server types and how both are shown.
+const KNOWN = ('1.18.2 1.19 1.19.1 1.19.2 1.19.3 1.19.4 1.20 1.20.1 1.20.2 1.20.3 1.20.4 1.20.5 1.20.6 ' +
+  '1.21 1.21.1 1.21.2 1.21.3 1.21.4 1.21.5 1.21.6 1.21.7 1.21.8 1.21.9 1.21.10 1.21.11 26.1 26.1.1 26.1.2 26.2 26.3').split(' ');
+
+export const LOADERS = {
+  paper: 'Paper', purpur: 'Purpur', folia: 'Folia', spigot: 'Spigot', velocity: 'Velocity',
+  fabric: 'Fabric', neoforge: 'NeoForge', forge: 'Forge', minecraft: 'Minecraft',
+};
+export const TYPES = {
+  plugin: ['プラグイン', 'Plugin'], mod: ['Mod', 'Mod'], datapack: ['データパック', 'Data pack'],
+  resourcepack: ['リソースパック', 'Resource pack'], world: ['ワールド', 'World'], tool: ['ツール', 'Tool'],
+};
+export const CHANNELS = { release: ['正式版', 'Release'], beta: ['ベータ', 'Beta'], alpha: ['アルファ', 'Alpha'] };
+export const CATEGORIES = {
+  management: ['管理', 'Management'], utility: ['便利', 'Utility'], economy: ['経済', 'Economy'],
+  minigame: ['ミニゲーム', 'Minigame'], storage: ['収納', 'Storage'], transportation: ['移動', 'Transport'],
+  'game-mechanics': ['ゲームの仕組み', 'Game mechanics'], optimization: ['負荷と性能', 'Performance'],
+  map: ['マップ', 'Map'], chat: ['チャット', 'Chat'], decoration: ['見た目', 'Decoration'],
+};
+
+export function compareVersions(a, b) {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+export const isGameVersion = v => /^\d{1,3}\.\d{1,3}(\.\d{1,3})?$/.test(v);
+
+/** Every version we know of, oldest first, with any extra ones found in the data. */
+export function allVersions(extra = []) {
+  return [...new Set([...KNOWN, ...extra])].sort(compareVersions);
+}
+
+/** "1.21.8–26.3" for a run without gaps; runs are joined with a comma. */
+export function formatRange(versions, all = allVersions(versions)) {
+  const at = [...new Set(versions)].map(v => all.indexOf(v)).filter(i => i >= 0).sort((a, b) => a - b);
+  const runs = [];
+  for (const i of at) {
+    const last = runs.at(-1);
+    if (last && last[1] === i - 1) last[1] = i; else runs.push([i, i]);
+  }
+  return runs.map(([a, b]) => a === b ? all[a] : `${all[a]}–${all[b]}`).join(', ');
+}
+
+/** Reads "1.21.8-26.3, 1.20.6" into a list. Throws on anything it does not know. */
+export function parseRange(text, all = allVersions()) {
+  const out = new Set();
+  for (const part of String(text).split(',').map(s => s.trim()).filter(Boolean)) {
+    const ends = part.split(/\s*[-–]\s*/);
+    if (ends.length > 2 || !ends.every(isGameVersion)) throw new RangeError(`unknown Minecraft version: ${part}`);
+    if (ends.length === 1) { out.add(ends[0]); continue; }
+    const [a, b] = ends.map(v => all.indexOf(v));
+    if (a < 0 || b < 0 || a > b) throw new RangeError(`unknown range: ${part}`);
+    for (let i = a; i <= b; i++) out.add(all[i]);
+  }
+  return [...out].sort(compareVersions);
+}
