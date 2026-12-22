@@ -16,7 +16,7 @@ ${error && html`<p class="error" role="alert">${error}</p>`}
 export const homePage = (c, projects, recent) => page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/tokens">API の鍵</a><a class="button" href="/admin/new">作品を追加</a>
 <form method="post" action="/admin/logout"><button class="button plain">ログアウト</button></form></div></div>
 <div class="scroll"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th class="n">7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
-${projects.map(p => html`<tr><td><a class="named" href="/admin/p/${p.slug}">${icon(p, 24)}${p.name}</a></td><td>${p.published ? '公開中' : html`<span class="draft">下書き</span>`}</td>
+${projects.map(p => html`<tr><td><a class="named" href="/admin/p/${p.slug}">${icon(p, 24)}${p.name}</a></td><td>${p.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td>
 <td>${p.latest ? `${p.latest.number}（${day(p.latest.date)}）` : '-'}</td><td class="n">${recent(p.id, 7)}</td><td class="n">${recent(p.id, 30)}</td><td class="n">${p.downloads}</td></tr>`)}</tbody></table></div>`);
 
 const editor = (name, label, value, rows) => html`<label class="edit">${label}<textarea name="${name}" rows="${rows}" data-preview>${value}</textarea></label>`;
@@ -28,7 +28,7 @@ export function projectForm(c, p) {
 ${p && html`<section class="panel"><h2>バージョン</h2>
 <div class="drop" data-drop="version" data-slug="${p.slug}"><strong>新しい版の jar をここに置く</strong><span>番号と対応サーバーを jar から読み取り、下書きを作ります。</span><button type="button" class="button plain">ファイルを選ぶ</button><input type="file" accept=".jar,.zip,.mrpack" multiple hidden></div>
 ${p.versions.length > 0 && html`<div class="scroll"><table class="grid"><thead><tr><th>番号</th><th>状態</th><th>種類</th><th>対応</th><th>日付</th><th class="n">ファイル</th></tr></thead><tbody>${p.versions.map(x => html`<tr><td><a href="/admin/p/${p.slug}/v/${enc(x.number)}">${x.number}</a></td>
-<td>${x.published ? '公開中' : html`<span class="draft">下書き</span>`}</td><td>${CHANNELS[x.channel][0]}</td><td>${formatRange(x.files.flatMap(f => f.games)) || '-'}</td><td>${day(x.date)}</td><td class="n">${x.files.length}</td></tr>`)}</tbody></table></div>`}</section>
+<td>${x.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td><td>${CHANNELS[x.channel][0]}</td><td>${formatRange(x.files.flatMap(f => f.games)) || '-'}</td><td>${day(x.date)}</td><td class="n">${x.files.length}</td></tr>`)}</tbody></table></div>`}</section>
 <section class="panel"><h2>アイコンと画像</h2><div class="media"><div>${icon(p, 72)}<button type="button" class="button plain" data-pick="icon" data-slug="${p.slug}">アイコンを変える</button></div>
 <button type="button" class="button plain" data-pick="image" data-slug="${p.slug}">画像を追加</button></div>
 ${p.images.map(i => html`<form class="picture" method="post" action="/admin/p/${p.slug}/image"><img src="/media/${i.sha}" alt=""><input type="hidden" name="id" value="${i.id}">
@@ -52,7 +52,7 @@ ${p && html`<form class="panel" method="post" action="/admin/p/${p.slug}/delete"
 export function versionForm(c, p, v, games) {
   const range = f => formatRange(f.games, games);
   return page(c, `${p.name} ${v.number}`, html`<p class="crumb"><a href="/admin">管理</a> / <a href="/admin/p/${p.slug}">${p.name}</a></p>
-<div class="bar"><h1>${p.name} ${v.number} ${!v.published && html`<span class="draft">下書き</span>`}</h1></div>
+<div class="bar"><h1>${p.name} ${v.number} ${!v.published && html`<span class="badge draft">下書き</span>`}</h1></div>
 <section class="panel"><h2>ファイル</h2>${v.files.map(f => html`<form class="file" method="post" action="/admin/p/${p.slug}/v/${enc(v.number)}/file"><input type="hidden" name="id" value="${f.id}">
 <div><strong>${f.name}</strong> <small>${size(f.size)}・${f.downloads} 回</small></div>
 <fieldset><legend>対応サーバー</legend>${Object.entries(LOADERS).map(([k, l]) => html`<label class="check"><input type="checkbox" name="loaders" value="${k}"${on(f.loaders.includes(k), 'checked')}>${l}</label>`)}</fieldset>

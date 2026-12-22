@@ -127,6 +127,7 @@ th,td{padding:9px 16px 9px 0;text-align:left;vertical-align:top;border-bottom:1p
 /* Owner's pages */
 .notice{padding:10px 14px;margin-bottom:20px;border-radius:8px;background:#fdf0d5;color:#6b4700;font-size:13.5px}
 .login{max-width:340px;margin:56px auto;display:grid;gap:16px}.error{color:var(--bad)}
+.grid .n{color:inherit}.grid .badge{margin:0}
 .named{display:flex;align-items:center;gap:10px;font-weight:500}.grid td{vertical-align:middle}.grid a:hover{color:var(--accent)}
 .panel{padding:20px;margin:0 0 20px;border:1px solid var(--line);border-radius:10px}.panel>h2{font-size:15px;margin-bottom:12px}.panel>p{margin-bottom:12px;color:var(--soft)}
 .form{display:grid;gap:16px}.form>h2{margin:0}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.short{max-width:200px}
