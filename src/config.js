@@ -9,6 +9,7 @@ export const config = {
   // Written on the link pictures. While trying things out locally, the real address.
   address: url.startsWith('http://localhost') ? 'shelf.aki.sh' : new URL(url).host,
   author: env.SITE_AUTHOR ?? 'AKi',
+  home: (env.SITE_HOME ?? 'https://aki.sh').replace(/\/$/, ''), // the author's own site
   github: env.SITE_GITHUB ?? 'AxAce67',
   modrinth: env.SITE_MODRINTH ?? 'Aki2957',
   port: Number(env.PORT ?? 8200),

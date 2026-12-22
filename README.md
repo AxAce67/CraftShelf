@@ -23,6 +23,7 @@ npm test
 | `SITE_NAME` | サイトの名前 | `CraftShelf` |
 | `SITE_URL` | 公開するアドレス | `http://localhost:8200` |
 | `SITE_AUTHOR` | 作者として出す名前 | `AKi` |
+| `SITE_HOME` | 作者のサイト（フッターのリンク先） | `https://aki.sh` |
 | `SITE_GITHUB` | GitHub のアカウント（リンク先） | `AxAce67` |
 | `SITE_MODRINTH` | Modrinth のアカウント（リンク先） | `Aki2957` |
 | `HOST` / `PORT` | 待ち受ける場所 | `127.0.0.1` / `8200` |

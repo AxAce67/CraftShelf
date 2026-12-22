@@ -65,7 +65,7 @@ export function layout(c, { title, description, body, nav = '', hidden = {}, ima
   const tab = (id, href, label) => html`<a href="${href}"${nav === id ? raw(' aria-current="page"') : ''}>${label}</a>`;
   return html`<!doctype html>
 <html lang="${c.lang}"${c.theme && html` data-theme="${c.theme}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title ? `${title} - ${config.name}` : `${config.name} - ${c.t('Minecraft サーバー用プラグイン', 'Plugins for Minecraft servers')}`}</title>
+<title>${title ? `${title} - ${config.name}` : `${config.name} - ${aboutSite(c.lang)}`}</title>
 ${description && html`<meta name="description" content="${description}"><meta property="og:description" content="${description}">`}
 <meta property="og:title" content="${title || config.name}"><meta property="og:site_name" content="${config.name}"><meta property="og:type" content="website">
 <meta property="og:url" content="${here}"><meta property="og:image" content="${config.url}${shown}"><meta property="og:locale" content="${c.t('ja_JP', 'en_US')}">
@@ -89,12 +89,11 @@ function footer(c) {
   const servers = Object.keys(LOADERS).filter(k => works.some(p => p.loaders.includes(k)));
   const column = (title, links) => links.length > 0 && html`<section><h2>${title}</h2><ul>${links.map(([href, label]) => html`<li><a href="${href}">${label}</a></li>`)}</ul></section>`;
   return html`<footer><div class="wrap"><nav aria-label="${c.t('フッター', 'Footer')}">
-<p>${aboutSite(c.lang)}</p>
 ${column(c.t('プラグイン', 'Plugins'), works.slice(0, 6).map(p => [`${c.base}/p/${p.slug}`, p.name]))}
 ${column(c.t('サーバー', 'Servers'), servers.map(k => [`${home}?on=${k}`, LOADERS[k]]))}
 ${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS']])}
-${column(c.t('リンク', 'Links'), [[`https://github.com/${config.github}`, 'GitHub'], [`https://modrinth.com/user/${config.modrinth}`, 'Modrinth']])}
-</nav><div class="legal"><span>© ${config.author}</span><small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div>
+${column(c.t('リンク', 'Links'), [[config.home, new URL(config.home).host], [`https://github.com/${config.github}`, 'GitHub'], [`https://modrinth.com/user/${config.modrinth}`, 'Modrinth']])}
+</nav><div class="legal"><a href="${config.home}">© ${config.author}</a><small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div>
 <div class="giant" aria-hidden="true"><img src="${asset('mark.svg')}" alt=""><span style="--word:url(${asset('wordmark.svg')})"></span></div></div></footer>`;
 }
 
