@@ -17,17 +17,8 @@ function jars(dir, out = new Map()) {
   }
   return out;
 }
-/** The README without its header, build notes and license, with links to files pointing at GitHub. */
-function readme(dir, file, source) {
-  const at = path.join(root, dir, file);
-  if (!fs.existsSync(at)) return { summary: '', body: '' };
-  const text = fs.readFileSync(at, 'utf8'), end = text.indexOf('</div>');
-  const summary = text.slice(0, end).split('\n').map(l => l.trim()).find(l => l && !/^[#<[!*]/.test(l)) ?? '';
-  const sections = text.slice(end < 0 ? 0 : end + 6).split(/^(?=## )/m).filter(s => !/^## (ビルド|ライセンス|開発|Build|Building|License|Development)/i.test(s));
-  const body = sections.join('').trim().replace(/^(ダウンロード|Download)[:：].*\n+/, '') // the page has its own button
-    .replace(/\]\((?!https?:|#|mailto:)([^)]+)\)/g, (_, u) => `](${source}/blob/main/${u.replace(/^\.\//, '')})`);
-  return { summary, body };
-}
+/** The texts for this site. The site is where they are edited afterwards; these only fill an empty one. */
+const words = (slug, file) => { const at = path.join(import.meta.dirname, '..', 'texts', slug, file); return fs.existsSync(at) ? fs.readFileSync(at, 'utf8').trim() : ''; };
 const changes = (dir, number) => {
   const at = path.join(root, dir, 'CHANGELOG.md');
   if (!fs.existsSync(at)) return '';
@@ -50,7 +41,7 @@ const put = f => store.keep(fs.createReadStream(f));
 for (const m of JSON.parse(fs.readFileSync(path.join(from, 'mr-projects.json'), 'utf8'))) {
   const dir = m.source_url.split('/').pop(), slug = m.slug.replace(/-plugin$/, '');
   if (store.project(slug, { drafts: true })) { console.log(`${slug}: もうあるので飛ばします`); continue; }
-  const have = jars(path.join(root, dir)), ja = readme(dir, 'README.ja.md', m.source_url), en = readme(dir, 'README.md', m.source_url);
+  const have = jars(path.join(root, dir));
   const versions = new Map();
   for (const v of JSON.parse(fs.readFileSync(path.join(from, `mr-v-${m.id}.json`), 'utf8'))) {
     const n = v.version_number.replace(/\+.*/, '');
@@ -59,7 +50,7 @@ for (const m of JSON.parse(fs.readFileSync(path.join(from, 'mr-projects.json'), 
   }
   store.saveProject(null, {
     slug, name: m.title, type: 'plugin', categories: m.categories, license: m.license.id, source_url: m.source_url,
-    modrinth_url: m.status === 'approved' ? `https://modrinth.com/plugin/${m.slug}` : '', summary_ja: SHORT[slug]?.[0] ?? ja.summary, summary_en: SHORT[slug]?.[1] ?? (en.summary || m.description), body_ja: ja.body, body_en: en.body,
+    modrinth_url: m.status === 'approved' ? `https://modrinth.com/plugin/${m.slug}` : '', summary_ja: SHORT[slug]?.[0], summary_en: SHORT[slug]?.[1] ?? m.description, body_ja: words(slug, 'ja.md'), body_en: words(slug, 'en.md') || m.body,
   });
   const p = store.project(slug, { drafts: true });
   const icon = ['.github/icon.png', 'branding/upload/modrinth-icon-512.png'].map(f => path.join(root, dir, f)).find(fs.existsSync);
@@ -69,7 +60,7 @@ for (const m of JSON.parse(fs.readFileSync(path.join(from, 'mr-projects.json'), 
     const files = list.flatMap(v => v.files.map(f => ({ ...f, v, at: have.get(f.hashes.sha512) })));
     if (!files.every(f => f.at)) { console.log(`${slug} ${number}: 公開済みと同じ jar が手元にそろわないので飛ばします`); continue; }
     const date = list.map(x => x.date_published).sort()[0];
-    const v = store.saveVersion(p, number, { channel: list[0].version_type, changelog_en: changes(dir, number) || list[0].changelog, date });
+    const v = store.saveVersion(p, number, { channel: list[0].version_type, changelog_ja: words(slug, `${number}.ja.md`), changelog_en: changes(dir, number) || list[0].changelog, date });
     for (const f of files.sort((a, b) => a.filename.localeCompare(b.filename))) { const k = await put(f.at); store.addFile(v, { name: f.filename, ...k, loaders: f.v.loaders, games: f.v.game_versions }); }
     store.saveVersion(p, number, { published: true, date });
     added++;
