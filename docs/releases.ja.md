@@ -17,7 +17,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     env:
-      SHELF: https://サイトのアドレス/api/v1/projects
+      SHELF: https://shelf.aki.sh/api/v1/projects
       SLUG: boundpack
       MC: 1.20.6-26.3
       TAG: ${{ github.event.release.tag_name }}

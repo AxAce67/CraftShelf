@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+
+  # The real site runs on ARM, so the image is built and started there.
+  image:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t craftshelf .
+      - name: Start it, wait until healthy, and restart with the same data
+        run: |
+          set -euo pipefail
+          start() { docker run -d --name shelf -p 8200:8200 -v shelf:/data -e SITE_URL=https://shelf.example.com craftshelf; }
+          healthy() { for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8200/health && return; sleep 1; done; docker logs shelf; return 1; }
+          start; healthy
+          curl -fsS http://127.0.0.1:8200/ | grep -q 'https://shelf.example.com/'
+          curl -fsS http://127.0.0.1:8200/en/about > /dev/null
+          time docker stop shelf
+          test "$(docker inspect -f '{{.State.ExitCode}}' shelf)" = 0
+          docker rm shelf; start; healthy
+          docker exec shelf sh -c 'ls /data /data/backups; id -u'

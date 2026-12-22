@@ -68,7 +68,7 @@ export function versionForm(c, p, v, games) {
 }
 
 export const tokensPage = (c, tokens, fresh) => page(c, 'API の鍵', html`<p class="crumb"><a href="/admin">管理</a></p><h1>API の鍵</h1>
-<p>GitHub のリリースから自動で公開するときに使います。使い方は <code>docs/自動で公開する.md</code> にあります。</p>
+<p>GitHub のリリースから自動で公開するときに使います。使い方は <code>docs/releases.ja.md</code> にあります。</p>
 ${fresh && html`<div class="notice">新しい鍵です。この画面を閉じると、もう見られません。<br><code class="hash">${fresh}</code></div>`}
 <form class="panel inline" method="post" action="/admin/tokens"><label>名前<input name="name" required maxlength="60" placeholder="例: BoundPack のリリース"></label><button class="button">鍵を作る</button></form>
 ${tokens.length > 0 && html`<div class="scroll"><table class="grid"><thead><tr><th>名前</th><th>作った日</th><th>最後に使った日</th><th></th></tr></thead><tbody>${tokens.map(t => html`<tr><td>${t.name}</td><td>${day(t.created)}</td><td>${t.used ? day(t.used) : '-'}</td>
