@@ -167,3 +167,12 @@ test('The chosen theme is in the page from the start', async () => {
   assert.match(await html('a=1; theme=dark'), /data-theme="dark"/);
   assert.doesNotMatch(await html('theme=x"onload'), /data-theme|onload/);
 });
+
+test('The about page is there in both languages and linked from every page', async () => {
+  for (const [at, word] of [['/about', 'プライバシー'], ['/en/about', 'Privacy']]) {
+    const r = await call('GET', at), text = await r.text();
+    assert.equal(r.status, 200);
+    assert.match(text, new RegExp(`<section id="privacy"><h2>${word}`));
+    assert.ok(text.includes(`href="${at}#privacy"`));
+  }
+});

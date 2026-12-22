@@ -218,6 +218,7 @@ export function createApp(store) {
   function publicPages(req, res, parts, url, c) {
     const [a, slug, tab, number] = parts, drafts = c.admin;
     if (!a) return page(res, views.listPage(c, store.projects({ drafts }), store.allGames()));
+    if (a === 'about' && !slug) return page(res, views.aboutPage(c));
     if (a === 'updates' && !slug) return page(res, views.updatesPage(c, store.projects()));
     if (a === 'feed.xml' && !slug) return send(res, 200, 'application/atom+xml; charset=utf-8', String(views.feed(c, store.projects())));
     if (a === 'p' && slug && parts.length <= 4) {

@@ -124,6 +124,7 @@ label{display:block;font-size:13px;font-weight:500}label input,label select,labe
 .md{font-size:15px;line-height:1.75}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
 .md h2{font-size:18px;margin:36px 0 10px}.md h3{font-size:15.5px;margin:26px 0 6px;font-weight:600}.md h4,.md h5,.md h6{font-size:15px;margin:20px 0 6px}
+.about{margin-top:24px}.about section+section{margin-top:40px}.about h2{margin:0 0 10px}.about .when{margin:36px 0 0;color:var(--faint);font-size:13px}
 .md p,.md ul,.md ol,.md pre,.md blockquote,.md .scroll{margin:0 0 14px}
 .md ul,.md ol{padding-left:22px;list-style:disc}.md ol{list-style:decimal}.md li{margin:4px 0}.md li::marker{color:var(--faint)}.md li>ul,.md li>ol{margin:2px 0}
 .md a{color:var(--accent)}.md a:hover{text-decoration:underline}.md img{max-width:100%;height:auto}

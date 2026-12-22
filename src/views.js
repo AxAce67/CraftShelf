@@ -1,6 +1,7 @@
 // The public pages.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { SECTIONS, UPDATED } from './about.js';
 import { about as aboutSite, projectCard } from './cards.js';
 import { config } from './config.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
@@ -91,7 +92,7 @@ function footer(c) {
   return html`<footer><div class="wrap"><nav aria-label="${c.t('フッター', 'Footer')}">
 ${column(c.t('プラグイン', 'Plugins'), works.slice(0, 6).map(p => [`${c.base}/p/${p.slug}`, p.name]))}
 ${column(c.t('サーバー', 'Servers'), servers.map(k => [`${home}?on=${k}`, LOADERS[k]]))}
-${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS']])}
+${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS'], [`${c.base}/about`, c.t('このサイトについて', 'About')], [`${c.base}/about#privacy`, c.t('プライバシー', 'Privacy')]])}
 ${column(c.t('リンク', 'Links'), [[config.home, new URL(config.home).host], [`https://github.com/${config.github}`, 'GitHub'], [`https://modrinth.com/user/${config.modrinth}`, 'Modrinth']])}
 </nav><div class="legal"><a href="${config.home}">© ${config.author}</a><small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div>
 <div class="giant" aria-hidden="true"><img src="${asset('mark.svg')}" alt=""><span style="--word:url(${asset('wordmark.svg')})"></span></div></div></footer>`;
@@ -215,6 +216,12 @@ ${rest > 0 && html`<a class="rest" href="${to}">${c.t(`ほか ${rest} 件の変�
   return layout(c, { title: c.t('更新情報', 'Updates'), description: c.t('新しく公開した版と、変わったところ', 'New versions and what changed'), body, nav: 'updates' });
 }
 
+export const aboutPage = c => layout(c, {
+  title: c.t('このサイトについて', 'About'), description: c.t('サイト情報、プライバシー、利用について', 'About the site, privacy and using the plugins'),
+  body: html`<div class="narrow"><div class="bar"><h1>${c.t('このサイトについて', 'About this site')}</h1></div><div class="md about">${SECTIONS.map(s => html`<section id="${s.id}"><h2>${c.of(s.title)}</h2>${raw(markdown(s[c.lang]().trim()))}</section>`)}
+<p class="when">${c.t('最終更新', 'Last updated')}: ${day(UPDATED)}</p></div></div>`,
+});
+
 export function feed(c, projects) {
   const list = recent(projects, 30);
   return html`<?xml version="1.0" encoding="utf-8"?>
@@ -224,7 +231,7 @@ ${list.map(({ p, v }) => { const u = `${config.url}${c.base}/p/${p.slug}/v/${enc
 }
 /** Every public page, for search engines. */
 export function sitemap(projects) {
-  const pages = ['/', '/updates', ...projects.flatMap(p => [`/p/${p.slug}`, `/p/${p.slug}/versions`])];
+  const pages = ['/', '/updates', '/about', ...projects.flatMap(p => [`/p/${p.slug}`, `/p/${p.slug}/versions`])];
   return html`<?xml version="1.0" encoding="utf-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${pages.flatMap(u => [u, `/en${u === '/' ? '' : u}`]).map(u => html`<url><loc>${config.url}${u}</loc></url>`)}</urlset>`;
 }
