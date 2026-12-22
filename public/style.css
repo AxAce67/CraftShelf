@@ -19,7 +19,7 @@ main{flex:1;padding-top:28px!important;padding-bottom:72px!important}
 /* Header and footer */
 .top{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line)}
 .top .wrap{display:flex;align-items:center;gap:24px;height:60px}
-.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;letter-spacing:-.01em}
+.brand{display:flex;align-items:center;gap:5px}.brand span{width:119px;height:18px;background:var(--ink);-webkit-mask:var(--word) center/contain no-repeat;mask:var(--word) center/contain no-repeat;font-size:0}
 .find{position:relative;flex:1;max-width:440px}
 .find .glyph{position:absolute;left:11px;top:10px;color:var(--faint);pointer-events:none}
 .find input[type=search]{padding:0 36px 0 34px;background:var(--fill);border-color:transparent;-webkit-appearance:none}
@@ -158,7 +158,7 @@ fieldset{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0;border:0}le
 }
 @media(max-width:640px){
 .wrap{padding:0 16px}main{padding-top:20px!important}
-.top .wrap{flex-wrap:wrap;gap:0 12px;height:auto;padding-top:8px;padding-bottom:10px}.find{order:9;flex:1 0 100%;max-width:none;margin-top:6px}.find kbd{display:none}.top nav{gap:0}.top nav a,.lang{padding:6px 7px}.lang{margin:0 0 0 -12px}.theme{margin:0 -10px 0 -12px}
+.top .wrap{flex-wrap:wrap;gap:0 12px;height:auto;padding-top:8px;padding-bottom:10px}.find{order:9;flex:1 0 100%;max-width:none;margin-top:6px}.find kbd{display:none}.brand{gap:4px}.brand img{width:26px;height:26px}.brand span{width:99px;height:15px}.top .wrap{column-gap:8px}.top nav{gap:0}.top nav a,.lang{padding:6px 5px}.lang{margin:0 0 0 -12px}.theme{margin:0 -10px 0 -12px}
 input:not([type=checkbox]),select,textarea{font-size:16px!important}
 html{scroll-padding-top:112px}
 .list li{align-items:flex-start;gap:12px;padding:14px 12px}.list .icon{--s:48px!important}.get{display:none}.what .meta{font-size:12.5px}
@@ -168,3 +168,4 @@ html{scroll-padding-top:112px}
 .updates h2{flex-wrap:wrap}.updates time{margin:0;flex-basis:100%;font-size:12.5px}
 .picture{grid-template-columns:1fr 1fr}.picture img{grid-column:1/-1}.inline{flex-wrap:wrap}footer small{margin:0}
 }
+@media(max-width:380px){.top nav a,.lang{padding:6px 4px;font-size:13px}.brand span{width:92px;height:14px}}

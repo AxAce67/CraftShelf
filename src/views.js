@@ -72,9 +72,9 @@ ${description && html`<meta name="description" content="${description}"><meta pr
 <meta name="twitter:card" content="${wide ? 'summary_large_image' : 'summary'}"><meta name="theme-color" content="#1f5fe0">
 <link rel="canonical" href="${here}"><link rel="alternate" hreflang="${c.lang}" href="${here}"><link rel="alternate" hreflang="${c.lang === 'en' ? 'ja' : 'en'}" href="${config.url}${other}">
 <link rel="alternate" type="application/atom+xml" title="${config.name}" href="${c.base}/feed.xml">
-<link rel="icon" href="${asset('favicon.svg')}" type="image/svg+xml"><link rel="apple-touch-icon" href="${asset('icon.png')}"><link rel="stylesheet" href="${asset('style.css')}">${script('site.js')}${c.admin && script('card.js')}</head>
+<link rel="icon" href="${asset('mark.svg')}" type="image/svg+xml"><link rel="apple-touch-icon" href="${asset('icon.png')}"><link rel="stylesheet" href="${asset('style.css')}">${script('site.js')}${c.admin && script('card.js')}</head>
 <body><header class="top"><div class="wrap">
-<a class="brand" href="${c.base || '/'}"><img src="${asset('favicon.svg')}" width="22" height="22" alt="">${config.name}</a>
+<a class="brand" href="${c.base || '/'}"><img src="${asset('mark.svg')}" width="30" height="30" alt=""><span style="--word:url(${asset('wordmark.svg')})">${config.name}</span></a>
 <form class="find" role="search" action="${c.base || '/'}">${glyph('search')}<input type="search" name="q" value="${c.url.searchParams.get('q') ?? ''}" placeholder="${c.t('プラグインを検索', 'Search plugins')}" aria-label="${c.t('検索', 'Search')}" autocomplete="off"><kbd>/</kbd>${Object.entries(hidden).filter(([, v]) => v).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}</form>
 <nav>${tab('list', c.base || '/', c.t('一覧', 'Browse'))}${tab('updates', `${c.base}/updates`, c.t('更新情報', 'Updates'))}${c.admin && tab('admin', '/admin', '管理')}</nav>
 <a class="lang" href="${other}${c.url.search}" lang="${c.lang === 'en' ? 'ja' : 'en'}">${c.lang === 'en' ? '日本語' : 'English'}</a>

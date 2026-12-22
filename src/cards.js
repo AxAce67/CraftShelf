@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { config } from './config.js';
 
-const LOOK = 1; // raise when public/card.js draws differently
+const LOOK = 4; // raise when public/card.js draws differently
 const make = card => ({ ...card, key: createHash('sha256').update(JSON.stringify([LOOK, card])).digest('hex').slice(0, 32) });
 
 export const about = lang => lang === 'en' ? `Plugins for Minecraft servers made by ${config.author}` : `${config.author} が作った Minecraft サーバー用プラグイン`;

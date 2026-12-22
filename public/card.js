@@ -29,20 +29,26 @@ async function draw(card) {
     g.drawImage(im, x + (s - im.width * k) / 2, y + (s - im.height * k) / 2, im.width * k, im.height * k);
   });
   const room = icons.length ? 680 : 1040;
+  const logo = async (x, middle, h) => { // the mark, then the name, in the proportions of branding/logo.svg
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(await picture('/assets/mark.svg'), x - h * 0.05, middle - h / 2, h, h);
+    const word = await picture('/assets/wordmark.svg'), tall = h * 0.59;
+    g.drawImage(word, x + h * 1.05, middle - tall / 2, tall * 601.84 / 90.92, tall);
+  };
   let size = 84, name = lines(card.title, card.lang, room, size, 700, -2);
   while ((!name.fits || name.rows.length > 2) && size > 40) name = lines(card.title, card.lang, room, size -= 4, 700, -2);
   const text = lines(card.text, card.lang, room, 37, 400, 0), rows = text.rows.slice(0, 4);
   let y = 280 - (name.rows.length * size * 1.1 + 26 + rows.length * 55) / 2;
   g.textBaseline = 'middle'; g.letterSpacing = '-2px'; g.fillStyle = '#18181b'; g.font = `700 ${size}px ${FONT}`;
-  for (const r of name.rows) { g.fillText(r, 78, y + size * 0.55); y += size * 1.1; }
+  if (many) { await logo(80, y + size * 0.4, 116); y += size * 1.1 + 8; }
+  else for (const r of name.rows) { g.fillText(r, 78, y + size * 0.55); y += size * 1.1; }
   y += 26; g.letterSpacing = '0px'; g.fillStyle = '#52525b'; g.font = `400 37px ${FONT}`;
   for (const r of rows) { g.fillText(r, 80, y + 27); y += 55; }
   g.font = `400 27px ${FONT}`; g.fillStyle = '#71717a';
   if (many) g.fillText(card.address, 80, 550);
   else {
     g.textAlign = 'right'; g.fillText(card.address, 1120, 550); g.textAlign = 'left';
-    g.imageSmoothingEnabled = true; g.drawImage(await picture('/assets/icon.png'), 80, 531, 38, 38);
-    g.fillStyle = '#18181b'; g.font = `600 27px ${FONT}`; g.fillText(card.site, 132, 550);
+    await logo(80, 548, 48);
   }
   return new Promise(ok => canvas.toBlob(ok, 'image/png'));
 }
