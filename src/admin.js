@@ -2,10 +2,10 @@
 import { config } from './config.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
 import { html, raw } from './html.js';
-import { day, enc, icon, layout, size } from './views.js';
+import { day, enc, icon, layout, script, size } from './views.js';
 
 const on = (yes, word) => yes ? raw(` ${word}`) : '';
-const page = (c, title, body) => layout(c, { title, body: html`${body}<p id="toast" role="status" hidden></p><script src="/assets/admin.js" defer></script>`, wide: true });
+const page = (c, title, body) => layout(c, { title, body: html`${body}<p id="toast" role="status" hidden></p>${script('admin.js')}` });
 
 export const loginPage = (c, error) => layout(c, {
   title: 'ログイン', body: html`<form class="login" method="post" action="/admin/login"><h1>ログイン</h1>

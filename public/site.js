@@ -8,6 +8,10 @@ async function refresh(form, push) {
     if (mine !== turn) return;
     const id = form.dataset.live, name = document.activeElement?.name;
     document.getElementById(id).replaceWith(page.getElementById(id));
+    if (id === 'results') {
+      const hits = document.getElementById(id).dataset.hits.split(' ');
+      for (const li of document.querySelectorAll('#shelf li')) li.classList.toggle('off', !hits.includes(li.dataset.slug));
+    }
     if (id === 'download' && name) document.querySelector(`#download [name="${name}"]`)?.focus();
     if (push) history.replaceState(null, '', url);
   } catch { location.href = url; }

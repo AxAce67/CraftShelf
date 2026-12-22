@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
 process.env.DATA_DIR = dir;
@@ -13,6 +13,7 @@ const { setPassword } = await import('../src/auth.js');
 const { formatRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
 const { markdown } = await import('../src/markdown.js');
+const { measure } = await import('../src/png.js');
 const { openStore } = await import('../src/store.js');
 
 /** A one-file zip, enough to look like a plugin. */
@@ -58,6 +59,18 @@ test('Markdown never lets HTML or script links through', () => {
   assert.equal(markdown('日本語の\n文章'), '<p>日本語の文章</p>');
 });
 
+test('An icon is measured down to the bottom of its picture', () => {
+  const chunk = (kind, data) => { const n = Buffer.alloc(4); n.writeUInt32BE(data.length); return Buffer.concat([n, Buffer.from(kind), data, Buffer.alloc(4)]); };
+  const png = (color, rows) => {
+    const h = Buffer.alloc(13); h.writeUInt32BE(2, 0); h.writeUInt32BE(rows.length, 4); h[8] = 8; h[9] = color;
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', h), chunk('IDAT', deflateSync(Buffer.concat(rows.map(r => Buffer.from([0, ...r]))))), chunk('IEND', Buffer.alloc(0))]);
+  };
+  const W = [255, 255, 255], K = [0, 0, 0];
+  assert.deepEqual(measure(png(2, [[...W, ...W], [...K, ...W], [...W, ...W], [...W, ...W]])), { width: 2, height: 4, gap: 0.5, white: true });
+  assert.deepEqual(measure(png(6, [[...K, 255, ...K, 255], [0, 0, 0, 0, 0, 0, 0, 0]])), { width: 2, height: 2, gap: 0.5, white: false });
+  assert.equal(measure(Buffer.from('nothing')), null);
+});
+
 test('A jar tells its version and server', () => {
   assert.deepEqual(inspectJar(jar('1.2.3')), { name: 'Demo', version: '1.2.3', loaders: ['paper', 'purpur'], oldest: '1.21.8' });
   assert.deepEqual(inspectJar(Buffer.from('not a zip')).loaders, []);
@@ -91,7 +104,7 @@ test('Drafts stay hidden from visitors', async () => {
   for (const at of ['/p/hidden', '/en/p/hidden', '/api/v1/projects/hidden']) assert.equal((await call('GET', at)).status, 404);
   assert.ok(!(await (await call('GET', '/')).text()).includes('/p/hidden'));
   assert.ok((await (await call('GET', '/?q=%E3%81%8A%E5%BA%97&mc=26.3&on=paper')).text()).includes('/p/demo'));
-  assert.ok(!(await (await call('GET', '/?mc=1.20.6')).text()).includes('/p/demo'));
+  assert.match(await (await call('GET', '/?mc=1.20.6')).text(), /data-hits=""/);
 });
 
 test('Only the owner gets into the admin pages, and only from our own site', async () => {

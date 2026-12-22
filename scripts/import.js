@@ -24,7 +24,8 @@ function readme(dir, file, source) {
   const text = fs.readFileSync(at, 'utf8'), end = text.indexOf('</div>');
   const summary = text.slice(0, end).split('\n').map(l => l.trim()).find(l => l && !/^[#<[!*]/.test(l)) ?? '';
   const sections = text.slice(end < 0 ? 0 : end + 6).split(/^(?=## )/m).filter(s => !/^## (ビルド|ライセンス|開発|Build|Building|License|Development)/i.test(s));
-  const body = sections.join('').trim().replace(/\]\((?!https?:|#|mailto:)([^)]+)\)/g, (_, u) => `](${source}/blob/main/${u.replace(/^\.\//, '')})`);
+  const body = sections.join('').trim().replace(/^(ダウンロード|Download)[:：].*\n+/, '') // the page has its own button
+    .replace(/\]\((?!https?:|#|mailto:)([^)]+)\)/g, (_, u) => `](${source}/blob/main/${u.replace(/^\.\//, '')})`);
   return { summary, body };
 }
 const changes = (dir, number) => {
@@ -32,6 +33,17 @@ const changes = (dir, number) => {
   if (!fs.existsSync(at)) return '';
   const part = fs.readFileSync(at, 'utf8').split(/^(?=## )/m).find(s => s.startsWith(`## ${number}`));
   return part ? part.replace(/^.*\n/, '').trim() : '';
+};
+// Every page here is about Minecraft servers, so these say only what each one does.
+const SHORT = {
+  'ballast-economy': ['経済、仕事、取引、土地をひとつに。物価のバランスは自動で保つ', 'Economy, jobs, trading and land in one plugin that keeps itself in balance'],
+  craftmcp: ['AI に話しかけて、サーバーの構築や管理を安全に任せる', 'Let AI assistants build and manage your server safely'],
+  tickcapacity: ['サーバーの性能を測り、快適に遊べる人数を見積もる', 'Measures your server and estimates how many players it can hold'],
+  boundgrave: ['死んだ場所にお墓を立て、アイテムと経験値を残す', 'A grave keeps your items and experience where you died'],
+  boundpack: ['プレイヤーのデータと一緒に保存される、増殖しないバックパック', 'A backpack saved with each player\'s own data, so items never duplicate'],
+  servertransfer: ['メニューから別のサーバーへ移動。プロキシは不要', 'Move players to other servers from a menu, no proxy needed'],
+  japanesechat: ['ローマ字のチャットに、日本語（漢字）の読みを添える', 'Adds the Japanese reading, with kanji, to chat typed in romaji'],
+  'lucky-casino': ['スロットからルーレットまで、カジノのゲーム 10 種', 'Ten casino games, from slots to roulette, on tables and in menus'],
 };
 const put = f => store.keep(fs.createReadStream(f));
 
@@ -47,7 +59,7 @@ for (const m of JSON.parse(fs.readFileSync(path.join(from, 'mr-projects.json'), 
   }
   store.saveProject(null, {
     slug, name: m.title, type: 'plugin', categories: m.categories, license: m.license.id, source_url: m.source_url,
-    modrinth_url: m.status === 'approved' ? `https://modrinth.com/plugin/${m.slug}` : '', summary_ja: ja.summary, summary_en: en.summary || m.description, body_ja: ja.body, body_en: en.body,
+    modrinth_url: m.status === 'approved' ? `https://modrinth.com/plugin/${m.slug}` : '', summary_ja: SHORT[slug]?.[0] ?? ja.summary, summary_en: SHORT[slug]?.[1] ?? (en.summary || m.description), body_ja: ja.body, body_en: en.body,
   });
   const p = store.project(slug, { drafts: true });
   const icon = ['.github/icon.png', 'branding/upload/modrinth-icon-512.png'].map(f => path.join(root, dir, f)).find(fs.existsSync);
