@@ -26,6 +26,9 @@ npm start          # http://localhost:8200 (admin pages at /admin)
 npm test
 ```
 
+The email and password for signing in can be changed on the admin pages, under "ログイン情報". Until an email is set, the password alone is enough.
+If you forget them, set them again with `npm run password` (with a new email too: `npm run password -- you@example.com`).
+
 All data (works, jars, pictures, download counts) is in `data/`. Backing up that folder is enough.
 
 Once a day a copy of the database is made in `data/backups/`, and 7 days are kept. If you copy `data/` while the site is running, this copy is always usable.

@@ -8,13 +8,22 @@ const stamp = iso => new Date(Date.parse(iso) + 9 * 3600e3).toISOString().slice(
 const on = (yes, word) => yes ? raw(` ${word}`) : '';
 const page = (c, title, body) => layout(c, { title, body: html`${body}<p id="toast" role="status" hidden></p>${script('admin.js')}` });
 
-export const loginPage = (c, error) => layout(c, {
+export const loginPage = (c, error, withEmail, email = '') => layout(c, {
   title: 'ログイン', body: html`<form class="login" method="post" action="/admin/login"><h1>ログイン</h1>
 ${error && html`<p class="error" role="alert">${error}</p>`}
-<label>パスワード<input type="password" name="password" autocomplete="current-password" required autofocus></label><button class="button">ログイン</button></form>`,
+${withEmail && html`<label>メールアドレス<input type="email" name="email" value="${email}" autocomplete="username" required maxlength="254"></label>`}
+<label>パスワード<input type="password" name="password" autocomplete="current-password" required></label><button class="button">ログイン</button></form>`,
 });
+export const accountPage = (c, email, { error, saved } = {}) => page(c, 'ログイン情報', html`<p class="crumb"><a href="/admin">管理</a></p>
+<form class="login" method="post" action="/admin/account"><h1>ログイン情報</h1>
+${error && html`<p class="error" role="alert">${error}</p>`}${saved && html`<p role="status">保存しました。ほかの端末はログアウトしました。</p>`}
+<label>メールアドレス<input type="email" name="email" value="${email}" autocomplete="username" required maxlength="254"></label>
+<label>新しいパスワード（変えないときは空のまま）<input type="password" name="next" autocomplete="new-password" minlength="10" maxlength="500"></label>
+<label>新しいパスワードをもう一度<input type="password" name="again" autocomplete="new-password" maxlength="500"></label>
+<label>今のパスワード<input type="password" name="password" autocomplete="current-password" required></label>
+<button class="button">保存</button></form>`);
 
-export const homePage = (c, projects, recent, releases) => page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/tokens">API の鍵</a><a class="button" href="/admin/new">作品を追加</a>
+export const homePage = (c, projects, recent, releases) => page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/account">ログイン情報</a><a class="button plain" href="/admin/tokens">API の鍵</a><a class="button" href="/admin/new">作品を追加</a>
 <form method="post" action="/admin/logout"><button class="button plain">ログアウト</button></form></div></div>
 <div class="scroll"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th class="n">7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
 ${projects.map(p => html`<tr><td><a class="named" href="/admin/p/${p.slug}">${icon(p, 24)}${p.name}</a></td><td>${p.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td>

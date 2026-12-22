@@ -1,11 +1,12 @@
 // Sets the owner's password and signs out every open session. Also takes it from a pipe.
+// The email stays as it is, or changes with: npm run password -- you@example.com
 import fs from 'node:fs';
 import readline from 'node:readline';
-import { setPassword } from '../src/auth.js';
+import { ownerEmail, setLogin } from '../src/auth.js';
 import { openStore } from '../src/store.js';
 
 function save(password) {
-  try { setPassword(password.trim()); const s = openStore(); s.endAllSessions(); s.close(); console.log('設定しました。'); }
+  try { setLogin({ email: process.argv[2], password: password.trim() }); const s = openStore(); s.endAllSessions(); s.close(); console.log(`設定しました。メールアドレス: ${ownerEmail() || 'なし（パスワードだけでログイン）'}`); }
   catch (e) { console.error(e.message); process.exitCode = 1; }
 }
 if (process.stdin.isTTY) {

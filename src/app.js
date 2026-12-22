@@ -6,7 +6,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import * as admin from './admin.js';
 import { allCards, siteCard } from './cards.js';
-import { checkPassword, hasPassword, limiter } from './auth.js';
+import { checkLogin, checkPassword, hasPassword, limiter, ownerEmail, setLogin } from './auth.js';
 import { compareVersions, parseRange } from './games.js';
 import { inspectJar } from './jar.js';
 import { markdown } from './markdown.js';
@@ -151,20 +151,33 @@ export function createApp(store, releases) {
     throw new Bad('method not allowed', 405);
   }
 
+  const signIn = res => res.setHeader('set-cookie', `shelf=${store.newSession()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
+
   async function adminPages(req, res, parts, url, c) {
     const post = req.method === 'POST' || req.method === 'PUT';
     if (parts[0] === 'login') {
-      if (!post) return c.admin ? go(res, '/admin') : page(res, admin.loginPage(c, !hasPassword() && 'パスワードがまだありません。npm run password で決めてください。'));
-      const ip = ipOf(req);
-      if (tries.blocked(ip)) return page(res, admin.loginPage(c, '間違いが続いたので、15 分ほど待ってください。'), 429);
-      if (!checkPassword((await form(req)).get('password'))) { tries.hit(ip); return page(res, admin.loginPage(c, 'パスワードが違います。'), 401); }
+      if (!post) return c.admin ? go(res, '/admin') : page(res, admin.loginPage(c, !hasPassword() && 'パスワードがまだありません。npm run password で決めてください。', !!ownerEmail()));
+      const ip = ipOf(req), own = !!ownerEmail();
+      if (tries.blocked(ip)) return page(res, admin.loginPage(c, '間違いが続いたので、15 分ほど待ってください。', own), 429);
+      const f = await form(req);
+      if (!checkLogin(f.get('email'), f.get('password'))) { tries.hit(ip); return page(res, admin.loginPage(c, own ? 'メールアドレスかパスワードが違います。' : 'パスワードが違います。', own, f.get('email')), 401); }
       tries.clear(ip);
-      res.setHeader('set-cookie', `shelf=${store.newSession()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
+      signIn(res);
       return go(res, '/admin');
     }
     if (!c.admin) { if (req.method === 'PUT') throw new Bad('ログインし直してください', 401); return go(res, '/admin/login'); }
     if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.recentDownloads, releases?.status));
     if (parts[0] === 'logout' && post) { store.endSession(cookie(req)); res.setHeader('set-cookie', 'shelf=; Path=/; Max-Age=0'); return go(res, '/'); }
+    if (parts[0] === 'account') {
+      if (!post) return page(res, admin.accountPage(c, ownerEmail(), { saved: url.searchParams.has('saved') }));
+      const f = await form(req), ip = ipOf(req), no = (error, status = 400) => page(res, admin.accountPage(c, f.get('email'), { error }), status);
+      if (tries.blocked(ip)) return no('間違いが続いたので、15 分ほど待ってください。', 429);
+      if (!checkPassword(f.get('password'))) { tries.hit(ip); return no('今のパスワードが違います。', 401); }
+      if (f.get('next') !== f.get('again')) return no('新しいパスワードが 2 つで違います。');
+      try { setLogin({ email: f.get('email'), password: f.get('next') || undefined }); } catch (e) { if (e instanceof Bad) return no(e.message); throw e; }
+      tries.clear(ip); store.endAllSessions(); signIn(res);
+      return go(res, '/admin/account?saved');
+    }
     if (parts[0] === 'releases' && post && releases) { await releases.check(); return go(res, '/admin'); }
     if (parts[0] === 'preview' && post) return send(res, 200, 'text/html; charset=utf-8', markdown(await body(req)));
     if (parts[0] === 'tokens') {

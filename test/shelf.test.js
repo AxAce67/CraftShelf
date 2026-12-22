@@ -11,7 +11,7 @@ import { deflateRawSync } from 'node:zlib';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
 process.env.DATA_DIR = dir;
 const { createApp, isRobot } = await import('../src/app.js');
-const { setPassword } = await import('../src/auth.js');
+const { checkLogin, setLogin } = await import('../src/auth.js');
 const { formatRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
 const { markdown } = await import('../src/markdown.js');
@@ -34,7 +34,7 @@ const api = (method, at, body) => call(method, `/api/v1/projects/${at}`, body, {
 
 before(async () => {
   store = openStore(dir);
-  setPassword('test-password');
+  setLogin({ password: 'test-password' });
   token = store.newToken('test');
   for (const slug of ['demo', 'hidden']) store.saveProject(null, { slug, name: slug, type: 'plugin', categories: ['economy'], published: slug === 'demo', summary_ja: 'お店' });
   server = http.createServer(createApp(store));
@@ -111,6 +111,23 @@ test('Only the owner gets into the admin pages, and only from our own site', asy
   assert.equal((await call('POST', '/admin/p/demo/delete', '', { cookie, origin: 'https://evil.example' })).status, 403);
   const image = await call('PUT', '/admin/p/demo/icon', '<svg onload=alert(1)>', { cookie, origin: base });
   assert.equal(image.status, 400);
+
+  // The email and password change only with the current password, and that signs out every other browser.
+  const set = fields => call('POST', '/admin/account', new URLSearchParams({ email: 'Me@Example.com ', password: 'test-password', next: '', again: '', ...fields }), { cookie, origin: base });
+  assert.equal((await call('POST', '/admin/account', '', { origin: base })).headers.get('location'), '/admin/login');
+  assert.equal((await set({ password: 'wrong' })).status, 401);
+  assert.equal((await set({ next: 'another-password', again: 'other' })).status, 400);
+  assert.equal((await set({ next: 'short', again: 'short' })).status, 400);
+  assert.equal((await set({ email: 'nobody' })).status, 400);
+  assert.ok(checkLogin('', 'test-password'));
+  const changed = await set({ next: 'another-password', again: 'another-password' });
+  assert.equal(changed.headers.get('location'), '/admin/account?saved');
+  assert.equal((await call('GET', '/admin', undefined, { cookie })).status, 303);
+  assert.equal((await call('GET', '/admin', undefined, { cookie: changed.headers.get('set-cookie').split(';')[0] })).status, 200);
+  assert.ok(checkLogin('me@example.com', 'another-password'));
+  assert.ok(!checkLogin('', 'another-password') && !checkLogin('me@example.com', 'test-password'));
+  setLogin({ password: 'test-password' }); // the email stays
+  assert.ok(checkLogin('ME@example.com', 'test-password') && !checkLogin('you@example.com', 'test-password'));
   for (let i = 0; i < 8; i++) await f(base, 'wrong');
   assert.equal((await f(base, 'test-password')).status, 429);
 });
