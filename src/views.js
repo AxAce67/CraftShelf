@@ -38,10 +38,10 @@ const GLYPHS = {
 const glyph = name => raw(`<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${GLYPHS[name]}</svg>`);
 
 /** What a page needs to know about the visitor: language, whether it is the owner, and the address. */
-export function context({ lang, admin, url, theme = '', card = () => null }) {
+export function context({ lang, admin, url, theme = '', card = () => null, works = () => [] }) {
   const base = lang === 'en' ? '/en' : '';
   return {
-    lang, admin, url, base, theme, card, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
+    lang, admin, url, base, theme, card, works, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
     // Text in the visitor's language, or in the other one when it is missing.
     text: (o, key) => (lang === 'en' ? o[`${key}_en`] || o[`${key}_ja`] : o[`${key}_ja`] || o[`${key}_en`]) || '',
   };
@@ -81,8 +81,21 @@ ${description && html`<meta name="description" content="${description}"><meta pr
 <details class="theme"><summary aria-label="${c.t('テーマ', 'Theme')}" title="${c.t('テーマ', 'Theme')}">${glyph('theme')}</summary><div>${[['', 'auto', c.t('端末に合わせる', 'Match device')], ['light', 'light', c.t('ライト', 'Light')], ['dark', 'dark', c.t('ダーク', 'Dark')]].map(([v, g, l]) => html`<button type="button" data-set-theme="${v}" aria-pressed="${v === c.theme ? 'true' : 'false'}">${glyph(g)}${l}</button>`)}</div></details>
 </div></header>
 <main class="wrap">${body}</main>
-<footer><div class="wrap"><span>© ${config.author}</span><a href="https://github.com/${config.github}">GitHub</a><a href="${c.base}/feed.xml">RSS</a>
-<small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div></footer></body></html>`;
+${footer(c)}</body></html>`;
+}
+
+function footer(c) {
+  const works = c.works().filter(p => p.published && p.latest).sort((a, b) => b.latest.date.localeCompare(a.latest.date)), home = c.base || '/';
+  const servers = Object.keys(LOADERS).filter(k => works.some(p => p.loaders.includes(k)));
+  const column = (title, links) => links.length > 0 && html`<section><h2>${title}</h2><ul>${links.map(([href, label]) => html`<li><a href="${href}">${label}</a></li>`)}</ul></section>`;
+  return html`<footer><div class="wrap"><nav aria-label="${c.t('フッター', 'Footer')}">
+<p>${aboutSite(c.lang)}</p>
+${column(c.t('プラグイン', 'Plugins'), works.slice(0, 6).map(p => [`${c.base}/p/${p.slug}`, p.name]))}
+${column(c.t('サーバー', 'Servers'), servers.map(k => [`${home}?on=${k}`, LOADERS[k]]))}
+${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS']])}
+${column(c.t('リンク', 'Links'), [[`https://github.com/${config.github}`, 'GitHub'], [`https://modrinth.com/user/${config.modrinth}`, 'Modrinth']])}
+</nav><div class="legal"><span>© ${config.author}</span><small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div>
+<div class="giant" aria-hidden="true"><img src="${asset('mark.svg')}" alt=""><span style="--word:url(${asset('wordmark.svg')})"></span></div></div></footer>`;
 }
 
 /** Filters by the words, the Minecraft version, the server type, the category and the kind of file. */

@@ -10,6 +10,7 @@ export const config = {
   address: url.startsWith('http://localhost') ? 'shelf.aki.sh' : new URL(url).host,
   author: env.SITE_AUTHOR ?? 'AKi',
   github: env.SITE_GITHUB ?? 'AxAce67',
+  modrinth: env.SITE_MODRINTH ?? 'Aki2957',
   port: Number(env.PORT ?? 8200),
   host: env.HOST ?? '127.0.0.1',
   data: path.resolve(env.DATA_DIR ?? path.join(import.meta.dirname, '..', 'data')),

@@ -91,9 +91,9 @@ test('A version without files cannot be published', async () => {
 test('Drafts stay hidden from visitors', async () => {
   for (const at of ['/p/hidden', '/en/p/hidden', '/api/v1/projects/hidden']) assert.equal((await call('GET', at)).status, 404);
   assert.ok(!(await (await call('GET', '/')).text()).includes('/p/hidden'));
-  assert.ok((await (await call('GET', '/?q=%E3%81%8A%E5%BA%97&mc=26.3&on=paper')).text()).includes('/p/demo'));
-  assert.ok(!(await (await call('GET', '/?mc=1.20.6')).text()).includes('/p/demo'));
-  assert.ok(!(await (await call('GET', '/?cat=chat')).text()).includes('/p/demo'));
+  assert.ok((await (await call('GET', '/?q=%E3%81%8A%E5%BA%97&mc=26.3&on=paper')).text()).split('<footer')[0].includes('/p/demo'));
+  assert.ok(!(await (await call('GET', '/?mc=1.20.6')).text()).split('<footer')[0].includes('/p/demo'));
+  assert.ok(!(await (await call('GET', '/?cat=chat')).text()).split('<footer')[0].includes('/p/demo'));
 });
 
 test('Only the owner gets into the admin pages, and only from our own site', async () => {
