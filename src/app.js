@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import * as admin from './admin.js';
+import { allCards, siteCard } from './cards.js';
 import { checkPassword, hasPassword, limiter } from './auth.js';
 import { compareVersions, parseRange } from './games.js';
 import { inspectJar } from './jar.js';
@@ -157,6 +158,15 @@ export function createApp(store) {
       if (post) { const f = await form(req); if (f.has('delete')) store.deleteToken(Number(f.get('delete'))); else fresh = store.newToken(f.get('name')); }
       return page(res, admin.tokensPage(c, store.tokens(), fresh));
     }
+    if (parts[0] === 'cards') { // link pictures, drawn by card.js
+      const cards = allCards(store.projects({ drafts: true }));
+      if (!post) return json(res, { cards: cards.filter(x => !store.card(x.key)) });
+      if (!cards.some(x => x.key === parts[1])) throw new Bad('not found', 404);
+      const { hash } = await store.keep(req, 4 << 20), h = head(store.blobPath(hash), 24);
+      if (imageType(h) !== 'image/png' || h.readUInt32BE(16) !== 1200 || h.readUInt32BE(20) !== 630) throw new Bad('a 1200x630 PNG is needed');
+      store.setCard(parts[1], hash, cards.map(x => x.key));
+      return json(res, { ok: true });
+    }
     const project = f => ({ ...f, categories: f.all('categories'), published: f.has('published') });
     if (parts[0] === 'new') return post ? go(res, `/admin/p/${store.saveProject(null, project(await form(req)))}`) : page(res, admin.projectForm(c, null));
     if (parts[0] !== 'p') return notFound(res, c);
@@ -231,7 +241,7 @@ export function createApp(store) {
       const url = new URL(req.url, 'http://x');
       let parts; try { parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { throw new Bad('bad address'); }
       const isAdmin = store.hasSession(cookie(req)), lang = parts[0] === 'en' ? 'en' : 'ja';
-      c = views.context({ lang, admin: isAdmin, url });
+      c = views.context({ lang, admin: isAdmin, url, card: (card = siteCard(store.projects(), lang)) => store.card(card.key) });
       if (lang === 'en') parts.shift();
       const reading = req.method === 'GET' || req.method === 'HEAD';
       if (parts[0] === 'api' && parts[1] === 'v1') { isApi = true; return await api(req, res, parts.slice(2), url); }

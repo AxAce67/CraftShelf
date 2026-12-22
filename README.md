@@ -36,6 +36,7 @@ npm test
 | `src/app.js` | アドレスごとの振り分け、ダウンロード、API |
 | `src/store.js` | データベース（SQLite）とファイルの保管 |
 | `src/views.js` / `src/admin.js` | 公開ページ / 管理画面 |
+| `src/cards.js` / `public/card.js` | URL を共有したときの画像。持ち主が管理画面を開いたとき、足りないものをブラウザで描いて保存する |
 | `src/jar.js` | jar の中から番号と対応サーバーを読む |
 | `src/markdown.js` | 説明文の表示（HTML は動かさず、文字として出す） |
 | `scripts/import.js` | 隣のフォルダのプラグインを取り込む |

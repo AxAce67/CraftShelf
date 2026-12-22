@@ -1,6 +1,7 @@
 // The public pages.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { about as aboutSite, projectCard } from './cards.js';
 import { config } from './config.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
 import { html, raw } from './html.js';
@@ -33,10 +34,10 @@ const GLYPHS = {
 const glyph = name => raw(`<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${GLYPHS[name]}</svg>`);
 
 /** What a page needs to know about the visitor: language, whether it is the owner, and the address. */
-export function context({ lang, admin, url }) {
+export function context({ lang, admin, url, card = () => null }) {
   const base = lang === 'en' ? '/en' : '';
   return {
-    lang, admin, url, base, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
+    lang, admin, url, base, card, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
     // Text in the visitor's language, or in the other one when it is missing.
     text: (o, key) => (lang === 'en' ? o[`${key}_en`] || o[`${key}_ja`] : o[`${key}_ja`] || o[`${key}_en`]) || '',
   };
@@ -55,18 +56,19 @@ const names = list => list.map(l => LOADERS[l]).join(', ');
 
 export function layout(c, { title, description, body, nav = '', hidden = {}, image = '', wide = false }) {
   const other = c.lang === 'en' ? (c.url.pathname.replace(/^\/en(?=\/|$)/, '') || '/') : `/en${c.url.pathname === '/' ? '' : c.url.pathname}`;
-  const here = config.url + c.url.pathname;
+  const here = config.url + c.url.pathname, card = image ? null : c.card(), shown = image || (card && `/media/${card}`) || asset('icon.png');
+  wide ||= !!card;
   const tab = (id, href, label) => html`<a href="${href}"${nav === id ? raw(' aria-current="page"') : ''}>${label}</a>`;
   return html`<!doctype html>
 <html lang="${c.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title ? `${title} - ${config.name}` : `${config.name} - ${c.t('Minecraft サーバー用プラグイン', 'Plugins for Minecraft servers')}`}</title>
 ${description && html`<meta name="description" content="${description}"><meta property="og:description" content="${description}">`}
 <meta property="og:title" content="${title || config.name}"><meta property="og:site_name" content="${config.name}"><meta property="og:type" content="website">
-<meta property="og:url" content="${here}"><meta property="og:image" content="${config.url}${image || asset('icon.png')}"><meta property="og:locale" content="${c.t('ja_JP', 'en_US')}">
+<meta property="og:url" content="${here}"><meta property="og:image" content="${config.url}${shown}"><meta property="og:locale" content="${c.t('ja_JP', 'en_US')}">
 <meta name="twitter:card" content="${wide ? 'summary_large_image' : 'summary'}"><meta name="theme-color" content="#1f5fe0">
 <link rel="canonical" href="${here}"><link rel="alternate" hreflang="${c.lang}" href="${here}"><link rel="alternate" hreflang="${c.lang === 'en' ? 'ja' : 'en'}" href="${config.url}${other}">
 <link rel="alternate" type="application/atom+xml" title="${config.name}" href="${c.base}/feed.xml">
-<link rel="icon" href="${asset('favicon.svg')}" type="image/svg+xml"><link rel="apple-touch-icon" href="${asset('icon.png')}"><link rel="stylesheet" href="${asset('style.css')}">${script('site.js')}</head>
+<link rel="icon" href="${asset('favicon.svg')}" type="image/svg+xml"><link rel="apple-touch-icon" href="${asset('icon.png')}"><link rel="stylesheet" href="${asset('style.css')}">${script('site.js')}${c.admin && script('card.js')}</head>
 <body><header class="top"><div class="wrap">
 <a class="brand" href="${c.base || '/'}"><img src="${asset('favicon.svg')}" width="22" height="22" alt="">${config.name}</a>
 <form class="find" role="search" action="${c.base || '/'}">${glyph('search')}<input type="search" name="q" value="${c.url.searchParams.get('q') ?? ''}" placeholder="${c.t('プラグインを検索', 'Search plugins')}" aria-label="${c.t('検索', 'Search')}" autocomplete="off"><kbd>/</kbd>${Object.entries(hidden).filter(([, v]) => v).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}</form>
@@ -123,7 +125,7 @@ ${facet('cat', c.t('カテゴリ', 'Category'), pairs(CATEGORIES))}${facet('on',
 <select data-param="sort" aria-label="${c.t('並び順', 'Sort')}">${[['', c.t('更新が新しい順', 'Recently updated')], ['downloads', c.t('ダウンロードが多い順', 'Most downloaded')], ['name', c.t('名前順', 'Name')]].map(([v, l]) => html`<option value="${v}"${v === sort ? raw(' selected') : ''}>${l}</option>`)}</select></div></div>
 ${chosen.length > 0 && html`<p class="chosen">${chosen.map(([k, l]) => html`<a data-live href="${link({ [k]: '' })}" aria-label="${c.t(`${l} を外す`, `Remove ${l}`)}">${l}${glyph('close')}</a>`)}${chosen.length > 1 && html`<a data-live class="clear" href="${c.base || '/'}">${c.t('すべて外す', 'Clear all')}</a>`}</p>`}
 ${found.length ? html`<ul class="list">${found.map(row)}</ul>` : html`<div class="empty"><h2>${c.t('見つかりませんでした', 'No results')}</h2><p>${c.t('別の言葉で探すか、絞り込みを外してください。', 'Try other words or remove a filter.')}</p><a data-live class="button plain" href="${c.base || '/'}">${c.t('すべて表示', 'Show all')}</a></div>`}</div></div>`;
-  return layout(c, { body, nav: 'list', hidden: { ...f, q: '', sort }, description: c.t(`${config.author} が作った Minecraft サーバー用プラグイン`, `Plugins for Minecraft servers made by ${config.author}`) });
+  return layout(c, { body, nav: 'list', hidden: { ...f, q: '', sort }, description: aboutSite(c.lang) });
 }
 
 /** The newest file for a Minecraft version and a server type. */
@@ -175,8 +177,8 @@ ${p.latest && html`<p class="meta"><span>v${p.latest.number}${channel(c, p.lates
 ${(p.source_url || p.modrinth_url) && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links">${p.source_url && html`<li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li>`}${p.modrinth_url && html`<li><a href="${p.modrinth_url}">${glyph('out')}Modrinth</a></li>`}</ul></section>`}
 <section><h2>${c.t('詳細', 'Details')}</h2><dl>${p.license && html`<dt>${c.t('ライセンス', 'License')}</dt><dd>${p.license}</dd>`}<dt>${c.t('カテゴリ', 'Category')}</dt><dd>${p.categories.map((k, i) => html`${i ? ', ' : ''}<a href="${c.base || '/'}?cat=${k}">${c.of(CATEGORIES[k])}</a>`)}</dd></dl></section>
 ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p)}`;
-  const picture = p.images[0]?.sha ?? p.icon;
-  return layout(c, { title: only ? `${p.name} ${only.number}` : p.name, description: c.text(p, 'summary'), body, image: picture && `/media/${picture}`, wide: p.images.length > 0 });
+  const large = p.images[0]?.sha ?? c.card(projectCard(p, c.lang)), picture = large ?? p.icon;
+  return layout(c, { title: only ? `${p.name} ${only.number}` : p.name, description: c.text(p, 'summary'), body, image: picture && `/media/${picture}`, wide: !!large });
 }
 
 export const recent = (projects, n) => projects.flatMap(p => p.versions.filter(v => v.published && v.files.length).map(v => ({ p, v })))

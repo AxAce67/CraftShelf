@@ -1,0 +1,20 @@
+// The 1200x630 picture shown where a link is shared. The owner's browser draws it (public/card.js), because the server
+// has no fonts. A card is stored under a key made of everything on it, so an outdated one is never shown.
+import { createHash } from 'node:crypto';
+import { config } from './config.js';
+
+const LOOK = 1; // raise when public/card.js draws differently
+const make = card => ({ ...card, key: createHash('sha256').update(JSON.stringify([LOOK, card])).digest('hex').slice(0, 32) });
+
+export const about = lang => lang === 'en' ? `Plugins for Minecraft servers made by ${config.author}` : `${config.author} が作った Minecraft サーバー用プラグイン`;
+
+export function projectCard(p, lang) {
+  const text = lang === 'en' ? p.summary_en || p.summary_ja : p.summary_ja || p.summary_en;
+  return make({ lang, title: p.name, text, icons: p.icon ? [p.icon] : [], site: config.name, address: config.address });
+}
+/** The front page's card shows the eight newest works. */
+export function siteCard(projects, lang) {
+  const icons = projects.filter(p => p.published && p.icon).sort((a, b) => b.id - a.id).slice(0, 8).map(p => p.icon);
+  return make({ lang, title: config.name, text: about(lang), icons, site: '', address: config.address });
+}
+export const allCards = projects => ['ja', 'en'].flatMap(lang => [siteCard(projects, lang), ...projects.map(p => projectCard(p, lang))]);

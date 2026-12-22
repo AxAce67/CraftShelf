@@ -35,6 +35,7 @@ export function openStore(dir = config.data) {
       caption_ja TEXT NOT NULL DEFAULT '', caption_en TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS daily(project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE, day TEXT NOT NULL,
       count INTEGER NOT NULL, PRIMARY KEY(project_id, day));
+    CREATE TABLE IF NOT EXISTS cards(key TEXT PRIMARY KEY, sha TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, used TEXT);`);
 
@@ -106,7 +107,17 @@ export function openStore(dir = config.data) {
     addImage(id, hash) { q('INSERT INTO images(project_id, sha) VALUES(?,?)').run(id, hash); },
     captionImage(id, ja, en) { q('UPDATE images SET caption_ja=?, caption_en=? WHERE id=?').run(text(ja, 200, 'caption'), text(en, 200, 'caption'), id); },
     deleteImage(id) { q('DELETE FROM images WHERE id=?').run(id); S.sweep(); },
-    isImage: hash => !!q('SELECT 1 FROM projects WHERE icon=? UNION SELECT 1 FROM images WHERE sha=?').get(hash, hash),
+    isImage: hash => !!q('SELECT 1 FROM projects WHERE icon=? UNION SELECT 1 FROM images WHERE sha=? UNION SELECT 1 FROM cards WHERE sha=?').get(hash, hash, hash),
+    /** The stored link picture with this key, if it was drawn. */
+    card(key) { const h = q('SELECT sha FROM cards WHERE key=?').get(key)?.sha; return h && fs.existsSync(blobPath(h)) ? h : null; },
+    /** Keeps a link picture and drops the ones no longer wanted. */
+    setCard(key, hash, wanted) {
+      S.tx(() => {
+        q('INSERT OR REPLACE INTO cards VALUES(?,?)').run(key, hash);
+        q('DELETE FROM cards WHERE key NOT IN (SELECT value FROM json_each(?))').run(JSON.stringify(wanted));
+      });
+      S.sweep();
+    },
 
     // Versions
     /** Creates the version or changes the fields given. Publishing it moves the project to the top. */
@@ -190,7 +201,7 @@ export function openStore(dir = config.data) {
     /** Removes stored files nothing points to, not even a copy. Recent ones stay: they may be about to be used. */
     sweep(age = 3600e3) {
       const inUse = d => d.prepare('SELECT sha256 h FROM files UNION SELECT icon FROM projects WHERE icon IS NOT NULL UNION SELECT sha FROM images').all().map(r => r.h);
-      const used = new Set(inUse(db));
+      const used = new Set([...inUse(db), ...q('SELECT sha FROM cards').all().map(r => r.sha)]); // cards can be drawn again, so copies do not hold them
       for (const day of S.backups()) { const copy = new DatabaseSync(path.join(copies, `shelf-${day}.db`), { readOnly: true }); try { for (const h of inUse(copy)) used.add(h); } finally { copy.close(); } }
       for (const f of fs.readdirSync(blobs)) if (!used.has(f) && Date.now() - fs.statSync(path.join(blobs, f)).mtimeMs > age) fs.rmSync(path.join(blobs, f));
     },

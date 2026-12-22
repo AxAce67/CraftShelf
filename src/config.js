@@ -2,9 +2,12 @@
 import path from 'node:path';
 
 const env = process.env;
+const url = (env.SITE_URL ?? 'http://localhost:8200').replace(/\/$/, '');
 export const config = {
   name: env.SITE_NAME ?? 'CraftShelf',
-  url: (env.SITE_URL ?? 'http://localhost:8200').replace(/\/$/, ''),
+  url,
+  // Written on the link pictures. While trying things out locally, the real address.
+  address: url.startsWith('http://localhost') ? 'shelf.aki.sh' : new URL(url).host,
   author: env.SITE_AUTHOR ?? 'AKi',
   github: env.SITE_GITHUB ?? 'AxAce67',
   port: Number(env.PORT ?? 8200),

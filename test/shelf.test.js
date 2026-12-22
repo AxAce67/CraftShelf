@@ -143,3 +143,21 @@ test('Shared links carry a picture, and search engines get a list of pages', asy
   assert.ok(map.includes('/p/demo<') && !map.includes('hidden'));
   assert.match(await (await call('GET', '/robots.txt')).text(), /Disallow: \/admin/);
 });
+
+test('A link picture is shown until the work changes', async () => {
+  const cookie = `shelf=${store.newSession()}`, h = { cookie, origin: base };
+  assert.equal((await call('GET', '/admin/cards')).status, 303);
+  const list = async () => (await (await call('GET', '/admin/cards', undefined, h)).json()).cards;
+  const card = (await list()).find(c => c.title === 'demo' && c.lang === 'ja');
+  const png = (w, hgt) => { const b = Buffer.alloc(40); b.writeUInt32BE(0x89504e47); b.writeUInt32BE(w, 16); b.writeUInt32BE(hgt, 20); return b; };
+  assert.equal((await call('PUT', `/admin/cards/${card.key}`, png(600, 600), h)).status, 400);
+  assert.equal((await call('PUT', '/admin/cards/other', png(1200, 630), h)).status, 404);
+  assert.equal((await call('PUT', `/admin/cards/${card.key}`, png(1200, 630), h)).status, 200);
+  const page = async () => (await call('GET', '/p/demo')).text();
+  const src = /og:image" content="[^"]*(\/media\/\w+)"/.exec(await page())[1];
+  assert.equal((await call('GET', src)).headers.get('content-type'), 'image/png');
+  assert.match(await page(), /summary_large_image/);
+  store.saveProject('demo', { ...store.project('demo'), summary_ja: '別の説明' });
+  assert.doesNotMatch(await page(), /summary_large_image/);
+  assert.ok((await list()).some(c => c.text === '別の説明'));
+});
