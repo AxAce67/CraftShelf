@@ -202,7 +202,8 @@ export function createApp(store, releases) {
     const at = `/admin/p/${p.slug}`, [, , what, number, act] = parts;
 
     if (req.method === 'PUT') { // uploads sent by admin.js: the body is the file
-      const name = decodeURIComponent(String(req.headers['x-name'] ?? ''));
+      let name;
+      try { name = decodeURIComponent(String(req.headers['x-name'] ?? '')); } catch { throw new Bad('the file name is not readable'); }
       if (what === 'icon' || what === 'image') {
         const { hash } = await store.keep(req, 10 << 20);
         if (!imageType(head(store.blobPath(hash)))) throw new Bad('PNG、JPEG、WebP、GIF の画像を選んでください');
