@@ -48,7 +48,19 @@ document.addEventListener('click', e => {
   if (flip) toggle(flip.dataset.toggle, flip.getAttribute('aria-expanded') !== 'true');
   if (e.target.closest('[data-close]') || e.target.id === 'get') $('#get').close(); // the dialog itself is its backdrop
 });
+/** Remembered in a cookie, so the server sends the page in the right colours from the start. */
+document.addEventListener('click', e => {
+  const menu = $('.theme'), pick = e.target.closest('[data-set-theme]');
+  if (pick) {
+    const theme = pick.dataset.setTheme;
+    document.cookie = `theme=${theme}; Path=/; SameSite=Lax; Max-Age=${theme ? 31536000 : 0}${location.protocol === 'https:' ? '; Secure' : ''}`;
+    if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
+    for (const b of menu.querySelectorAll('button')) b.setAttribute('aria-pressed', b === pick);
+  }
+  if (pick || !e.target.closest('.theme')) menu.open = false;
+});
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('.theme').open) { $('.theme').open = false; $('.theme summary').focus(); }
   if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,[contenteditable]') || $('dialog[open]')) return;
   e.preventDefault(); $('.find [name=q]').select();
 });

@@ -161,3 +161,9 @@ test('A link picture is shown until the work changes', async () => {
   assert.doesNotMatch(await page(), /summary_large_image/);
   assert.ok((await list()).some(c => c.text === '別の説明'));
 });
+
+test('The chosen theme is in the page from the start', async () => {
+  const html = async cookie => (await (await call('GET', '/', undefined, { cookie })).text()).match(/<html[^>]*>/)[0];
+  assert.match(await html('a=1; theme=dark'), /data-theme="dark"/);
+  assert.doesNotMatch(await html('theme=x"onload'), /data-theme|onload/);
+});

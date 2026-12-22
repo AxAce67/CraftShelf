@@ -29,15 +29,19 @@ const GLYPHS = {
   out: '<path d="M6 3.5h6.5V10M12 4 4 12"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
   filter: '<path d="M2 4h12M4.5 8h7M7 12h2"/>',
+  theme: '<circle cx="8" cy="8" r="6"/><path fill="currentColor" stroke="none" d="M8 2a6 6 0 0 1 0 12z"/>',
+  auto: '<rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.2"/><path d="M5.5 14h5"/>',
+  light: '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1"/>',
+  dark: '<path d="M13.6 9.6A6 6 0 1 1 6.4 2.4a4.8 4.8 0 0 0 7.2 7.2z"/>',
   file: '<path d="M4 1.8h5L12.5 5v9.2H4zM9 1.8V5h3.5"/>',
 };
 const glyph = name => raw(`<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${GLYPHS[name]}</svg>`);
 
 /** What a page needs to know about the visitor: language, whether it is the owner, and the address. */
-export function context({ lang, admin, url, card = () => null }) {
+export function context({ lang, admin, url, theme = '', card = () => null }) {
   const base = lang === 'en' ? '/en' : '';
   return {
-    lang, admin, url, base, card, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
+    lang, admin, url, base, theme, card, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
     // Text in the visitor's language, or in the other one when it is missing.
     text: (o, key) => (lang === 'en' ? o[`${key}_en`] || o[`${key}_ja`] : o[`${key}_ja`] || o[`${key}_en`]) || '',
   };
@@ -60,7 +64,7 @@ export function layout(c, { title, description, body, nav = '', hidden = {}, ima
   wide ||= !!card;
   const tab = (id, href, label) => html`<a href="${href}"${nav === id ? raw(' aria-current="page"') : ''}>${label}</a>`;
   return html`<!doctype html>
-<html lang="${c.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="${c.lang}"${c.theme && html` data-theme="${c.theme}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title ? `${title} - ${config.name}` : `${config.name} - ${c.t('Minecraft サーバー用プラグイン', 'Plugins for Minecraft servers')}`}</title>
 ${description && html`<meta name="description" content="${description}"><meta property="og:description" content="${description}">`}
 <meta property="og:title" content="${title || config.name}"><meta property="og:site_name" content="${config.name}"><meta property="og:type" content="website">
@@ -74,6 +78,7 @@ ${description && html`<meta name="description" content="${description}"><meta pr
 <form class="find" role="search" action="${c.base || '/'}">${glyph('search')}<input type="search" name="q" value="${c.url.searchParams.get('q') ?? ''}" placeholder="${c.t('プラグインを検索', 'Search plugins')}" aria-label="${c.t('検索', 'Search')}" autocomplete="off"><kbd>/</kbd>${Object.entries(hidden).filter(([, v]) => v).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}</form>
 <nav>${tab('list', c.base || '/', c.t('一覧', 'Browse'))}${tab('updates', `${c.base}/updates`, c.t('更新情報', 'Updates'))}${c.admin && tab('admin', '/admin', '管理')}</nav>
 <a class="lang" href="${other}${c.url.search}" lang="${c.lang === 'en' ? 'ja' : 'en'}">${c.lang === 'en' ? '日本語' : 'English'}</a>
+<details class="theme"><summary aria-label="${c.t('テーマ', 'Theme')}" title="${c.t('テーマ', 'Theme')}">${glyph('theme')}</summary><div>${[['', 'auto', c.t('端末に合わせる', 'Match device')], ['light', 'light', c.t('ライト', 'Light')], ['dark', 'dark', c.t('ダーク', 'Dark')]].map(([v, g, l]) => html`<button type="button" data-set-theme="${v}" aria-pressed="${v === c.theme ? 'true' : 'false'}">${glyph(g)}${l}</button>`)}</div></details>
 </div></header>
 <main class="wrap">${body}</main>
 <footer><div class="wrap"><span>© ${config.author}</span><a href="https://github.com/${config.github}">GitHub</a><a href="${c.base}/feed.xml">RSS</a>
