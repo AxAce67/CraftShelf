@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -110,4 +111,35 @@ test('Only the owner gets into the admin pages, and only from our own site', asy
   assert.equal(image.status, 400);
   for (let i = 0; i < 8; i++) await f(base, 'wrong');
   assert.equal((await f(base, 'test-password')).status, 429);
+});
+
+test('A daily copy brings back what was deleted, files included', async () => {
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-copy-')), s = openStore(at);
+  s.saveProject(null, { slug: 'kept', name: 'kept', type: 'plugin' });
+  const k = await s.keep((await import('node:stream')).Readable.from([jar('1.0')])), p = s.project('kept', { drafts: true });
+  s.addFile(s.saveVersion(p, '1.0', {}), { name: 'kept.jar', ...k, loaders: ['paper'], games: ['1.21.8'] });
+  assert.ok(s.backup('2026-01-01'));
+  assert.equal(s.backup('2026-01-01'), null);
+  s.deleteProject('kept');
+  s.sweep(-1);
+  assert.ok(fs.existsSync(s.blobPath(k.hash)), 'still needed by the copy');
+  const run = () => execFileSync(process.execPath, [path.join(import.meta.dirname, '..', 'scripts', 'restore.js'), '2026-01-01'], { env: { ...process.env, DATA_DIR: at }, encoding: 'utf8', stdio: 'pipe' });
+  assert.throws(run, /サイトが動いています/);
+  s.close();
+  run();
+  const back = openStore(at);
+  assert.equal(back.project('kept', { drafts: true }).versions[0].files[0].sha256, k.hash);
+  for (let d = 2; d <= 9; d++) back.backup(`2026-01-0${d}`);
+  assert.deepEqual([back.backups().length, back.backups().at(-1)], [7, '2026-01-03']);
+  back.close();
+  fs.rmSync(at, { recursive: true });
+});
+
+test('Shared links carry a picture, and search engines get a list of pages', async () => {
+  const text = await (await call('GET', '/en/p/demo?mc=1.21.8')).text();
+  assert.match(text, /property="og:image" content="http:/);
+  assert.match(text, /rel="canonical" href="[^"?]+\/en\/p\/demo"/);
+  const map = await (await call('GET', '/sitemap.xml')).text();
+  assert.ok(map.includes('/p/demo<') && !map.includes('hidden'));
+  assert.match(await (await call('GET', '/robots.txt')).text(), /Disallow: \/admin/);
 });

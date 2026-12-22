@@ -53,17 +53,20 @@ const channel = (c, v) => v.channel === 'release' ? '' : html`<span class="badge
 const draft = c => html`<span class="badge draft">${c.t('下書き', 'Draft')}</span>`;
 const names = list => list.map(l => LOADERS[l]).join(', ');
 
-export function layout(c, { title, description, body, nav = '', hidden = {} }) {
+export function layout(c, { title, description, body, nav = '', hidden = {}, image = '', wide = false }) {
   const other = c.lang === 'en' ? (c.url.pathname.replace(/^\/en(?=\/|$)/, '') || '/') : `/en${c.url.pathname === '/' ? '' : c.url.pathname}`;
+  const here = config.url + c.url.pathname;
   const tab = (id, href, label) => html`<a href="${href}"${nav === id ? raw(' aria-current="page"') : ''}>${label}</a>`;
   return html`<!doctype html>
 <html lang="${c.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title ? `${title} - ${config.name}` : config.name}</title>
+<title>${title ? `${title} - ${config.name}` : `${config.name} - ${c.t('Minecraft サーバー用プラグイン', 'Plugins for Minecraft servers')}`}</title>
 ${description && html`<meta name="description" content="${description}"><meta property="og:description" content="${description}">`}
-<meta property="og:title" content="${title || config.name}"><meta property="og:site_name" content="${config.name}">
-<link rel="alternate" hreflang="${c.lang === 'en' ? 'ja' : 'en'}" href="${config.url}${other}">
+<meta property="og:title" content="${title || config.name}"><meta property="og:site_name" content="${config.name}"><meta property="og:type" content="website">
+<meta property="og:url" content="${here}"><meta property="og:image" content="${config.url}${image || asset('icon.png')}"><meta property="og:locale" content="${c.t('ja_JP', 'en_US')}">
+<meta name="twitter:card" content="${wide ? 'summary_large_image' : 'summary'}"><meta name="theme-color" content="#1f5fe0">
+<link rel="canonical" href="${here}"><link rel="alternate" hreflang="${c.lang}" href="${here}"><link rel="alternate" hreflang="${c.lang === 'en' ? 'ja' : 'en'}" href="${config.url}${other}">
 <link rel="alternate" type="application/atom+xml" title="${config.name}" href="${c.base}/feed.xml">
-<link rel="icon" href="${asset('favicon.svg')}" type="image/svg+xml"><link rel="stylesheet" href="${asset('style.css')}">${script('site.js')}</head>
+<link rel="icon" href="${asset('favicon.svg')}" type="image/svg+xml"><link rel="apple-touch-icon" href="${asset('icon.png')}"><link rel="stylesheet" href="${asset('style.css')}">${script('site.js')}</head>
 <body><header class="top"><div class="wrap">
 <a class="brand" href="${c.base || '/'}"><img src="${asset('favicon.svg')}" width="22" height="22" alt="">${config.name}</a>
 <form class="find" role="search" action="${c.base || '/'}">${glyph('search')}<input type="search" name="q" value="${c.url.searchParams.get('q') ?? ''}" placeholder="${c.t('プラグインを検索', 'Search plugins')}" aria-label="${c.t('検索', 'Search')}" autocomplete="off"><kbd>/</kbd>${Object.entries(hidden).filter(([, v]) => v).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}</form>
@@ -172,7 +175,8 @@ ${p.latest && html`<p class="meta"><span>v${p.latest.number}${channel(c, p.lates
 ${(p.source_url || p.modrinth_url) && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links">${p.source_url && html`<li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li>`}${p.modrinth_url && html`<li><a href="${p.modrinth_url}">${glyph('out')}Modrinth</a></li>`}</ul></section>`}
 <section><h2>${c.t('詳細', 'Details')}</h2><dl>${p.license && html`<dt>${c.t('ライセンス', 'License')}</dt><dd>${p.license}</dd>`}<dt>${c.t('カテゴリ', 'Category')}</dt><dd>${p.categories.map((k, i) => html`${i ? ', ' : ''}<a href="${c.base || '/'}?cat=${k}">${c.of(CATEGORIES[k])}</a>`)}</dd></dl></section>
 ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p)}`;
-  return layout(c, { title: only ? `${p.name} ${only.number}` : p.name, description: c.text(p, 'summary'), body });
+  const picture = p.images[0]?.sha ?? p.icon;
+  return layout(c, { title: only ? `${p.name} ${only.number}` : p.name, description: c.text(p, 'summary'), body, image: picture && `/media/${picture}`, wide: p.images.length > 0 });
 }
 
 export const recent = (projects, n) => projects.flatMap(p => p.versions.filter(v => v.published && v.files.length).map(v => ({ p, v })))
@@ -189,7 +193,7 @@ export function updatesPage(c, projects) {
 ${rest > 0 && html`<a class="rest" href="${to}">${c.t(`ほか ${rest} 件の変更`, `${rest} more changes`)}</a>`}</div></li>`;
   };
   const body = html`<div class="narrow"><div class="bar"><h1>${c.t('更新情報', 'Updates')}</h1><a class="rest" href="${c.base}/feed.xml">RSS</a></div><ol class="updates">${recent(projects, 50).map(row)}</ol></div>`;
-  return layout(c, { title: c.t('更新情報', 'Updates'), body, nav: 'updates' });
+  return layout(c, { title: c.t('更新情報', 'Updates'), description: c.t('新しく公開した版と、変わったところ', 'New versions and what changed'), body, nav: 'updates' });
 }
 
 export function feed(c, projects) {
@@ -198,5 +202,11 @@ export function feed(c, projects) {
 <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${c.lang}"><title>${config.name}</title><id>${config.url}${c.base}/</id><link href="${config.url}${c.base}/"/><link rel="self" href="${config.url}${c.base}/feed.xml"/>
 <updated>${list[0]?.v.date ?? '2026-01-01T00:00:00Z'}</updated><author><name>${config.owner}</name></author>
 ${list.map(({ p, v }) => { const u = `${config.url}${c.base}/p/${p.slug}/v/${enc(v.number)}`; return html`<entry><title>${p.name} ${v.number}</title><id>${u}</id><link href="${u}"/><updated>${v.date}</updated><content type="html">${markdown(c.text(v, 'changelog'))}</content></entry>`; })}</feed>`;
+}
+/** Every public page, for search engines. */
+export function sitemap(projects) {
+  const pages = ['/', '/updates', ...projects.flatMap(p => [`/p/${p.slug}`, `/p/${p.slug}/versions`])];
+  return html`<?xml version="1.0" encoding="utf-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${pages.flatMap(u => [u, `/en${u === '/' ? '' : u}`]).map(u => html`<url><loc>${config.url}${u}</loc></url>`)}</urlset>`;
 }
 export const messagePage = (c, title, message) => layout(c, { title, body: html`<div class="empty"><h1>${title}</h1><p>${message}</p><a class="button plain" href="${c.base || '/'}">${c.t('一覧に戻る', 'Back to the list')}</a></div>` });

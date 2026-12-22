@@ -9,6 +9,7 @@
     "dev": "node --watch src/server.js",
     "password": "node scripts/password.js",
     "import": "node scripts/import.js",
+    "restore": "node scripts/restore.js",
     "test": "node --test"
   }
 }

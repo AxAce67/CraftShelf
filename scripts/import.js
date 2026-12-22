@@ -1,5 +1,6 @@
-// Fills an empty shelf from the plugin folders next to this one. Only jars identical to the published ones are taken.
-// Usage: npm run import -- <folder with mr-projects.json and mr-v-<id>.json from the Modrinth API>
+// Fills the shelf from the plugin folders next to this one. Only jars identical to the published ones are taken.
+// Run again to add versions that are missing; what is already there stays as it is.
+// Usage: npm run import -- <folder with mr-projects.json and mr-v-<id>.json from the Modrinth API, and releases/ with older jars>
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,11 +10,11 @@ const root = path.resolve(import.meta.dirname, '..', '..'), from = process.argv[
 if (!from) { console.error('使い方: npm run import -- <Modrinth の JSON があるフォルダ>'); process.exit(1); }
 const store = openStore();
 
-function jars(dir, out = new Map()) {
+function jars(dir, out = new Map(), any = false) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory() && !['node_modules', '.git', 'run'].includes(e.name)) jars(p, out);
-    else if (e.name.endsWith('.jar') && p.includes(`build${path.sep}libs`)) out.set(createHash('sha512').update(fs.readFileSync(p)).digest('hex'), p);
+    if (e.isDirectory() && !['node_modules', '.git', 'run'].includes(e.name)) jars(p, out, any);
+    else if (e.name.endsWith('.jar') && (any || p.includes(`build${path.sep}libs`))) out.set(createHash('sha512').update(fs.readFileSync(p)).digest('hex'), p);
   }
   return out;
 }
@@ -36,38 +37,40 @@ const SHORT = {
   japanesechat: ['ローマ字のチャットに、日本語（漢字）の読みを添える', 'Adds the Japanese reading, with kanji, to chat typed in romaji'],
   'lucky-casino': ['スロットからルーレットまで、カジノのゲーム 10 種', 'Ten casino games, from slots to roulette, on tables and in menus'],
 };
-const put = f => store.keep(fs.createReadStream(f));
+// Versions before a rewrite, with faults serious enough not to offer them again.
+const SKIP = new Set(['japanesechat 1.0', 'servertransfer 1.0']);
+const older = path.join(from, 'releases'), put = f => store.keep(fs.createReadStream(f));
 
 for (const m of JSON.parse(fs.readFileSync(path.join(from, 'mr-projects.json'), 'utf8'))) {
   const dir = m.source_url.split('/').pop(), slug = m.slug.replace(/-plugin$/, '');
-  if (store.project(slug, { drafts: true })) { console.log(`${slug}: もうあるので飛ばします`); continue; }
-  const have = jars(path.join(root, dir));
+  const old = store.project(slug, { drafts: true }), have = jars(path.join(root, dir), fs.existsSync(older) ? jars(older, undefined, true) : undefined);
   const versions = new Map();
   for (const v of JSON.parse(fs.readFileSync(path.join(from, `mr-v-${m.id}.json`), 'utf8'))) {
     const n = v.version_number.replace(/\+.*/, '');
+    if (SKIP.has(`${slug} ${n}`) || old?.versions.some(x => x.number === n)) continue;
     if (!versions.has(n)) versions.set(n, []);
     versions.get(n).push(v);
   }
-  store.saveProject(null, {
+  if (!old) store.saveProject(null, {
     slug, name: m.title, type: 'plugin', categories: m.categories, license: m.license.id, source_url: m.source_url,
     modrinth_url: m.status === 'approved' ? `https://modrinth.com/plugin/${m.slug}` : '', summary_ja: SHORT[slug]?.[0], summary_en: SHORT[slug]?.[1] ?? m.description, body_ja: words(slug, 'ja.md'), body_en: words(slug, 'en.md') || m.body,
   });
   const p = store.project(slug, { drafts: true });
   const icon = ['.github/icon.png', 'branding/upload/modrinth-icon-512.png'].map(f => path.join(root, dir, f)).find(fs.existsSync);
-  if (icon) store.setIcon(p.id, (await put(icon)).hash);
+  if (icon && !p.icon) store.setIcon(p.id, (await put(icon)).hash);
   let added = 0;
   for (const [number, list] of versions) {
     const files = list.flatMap(v => v.files.map(f => ({ ...f, v, at: have.get(f.hashes.sha512) })));
     if (!files.every(f => f.at)) { console.log(`${slug} ${number}: 公開済みと同じ jar が手元にそろわないので飛ばします`); continue; }
     const date = list.map(x => x.date_published).sort()[0];
-    const v = store.saveVersion(p, number, { channel: list[0].version_type, changelog_ja: words(slug, `${number}.ja.md`), changelog_en: changes(dir, number) || list[0].changelog, date });
+    const v = store.saveVersion(p, number, { channel: list[0].version_type, changelog_ja: words(slug, `${number}.ja.md`), changelog_en: words(slug, `${number}.en.md`) || changes(dir, number) || list[0].changelog, date });
     for (const f of files.sort((a, b) => a.filename.localeCompare(b.filename))) { const k = await put(f.at); store.addFile(v, { name: f.filename, ...k, loaders: f.v.loaders, games: f.v.game_versions }); }
     store.saveVersion(p, number, { published: true, date });
     added++;
   }
   if (added) store.saveProject(slug, { ...store.project(slug, { drafts: true }), published: true });
   store.db.prepare('UPDATE projects SET updated=coalesce((SELECT max(date) FROM versions WHERE project_id=projects.id), updated) WHERE id=?').run(p.id);
-  console.log(`${slug}: ${added} 版、${added ? '公開' : '下書き'}`);
+  console.log(`${slug}: ${added ? `${added} 版を追加` : "追加なし"}`);
 }
 // Not released anywhere yet, so these stay drafts.
 const drafts = [

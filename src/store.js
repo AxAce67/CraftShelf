@@ -12,7 +12,7 @@ import { CATEGORIES, CHANNELS, LOADERS, TYPES, allVersions, compareVersions, isG
 export class Bad extends Error { constructor(message, status = 400) { super(message); this.status = status; } }
 
 export function openStore(dir = config.data) {
-  const blobs = path.join(dir, 'files'), tmp = path.join(dir, 'tmp');
+  const blobs = path.join(dir, 'files'), tmp = path.join(dir, 'tmp'), copies = path.join(dir, 'backups');
   for (const d of [blobs, tmp]) fs.mkdirSync(d, { recursive: true });
   const db = new DatabaseSync(path.join(dir, 'shelf.db'));
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;
@@ -169,9 +169,29 @@ export function openStore(dir = config.data) {
         return { hash: id, size };
       } catch (e) { fs.rmSync(at, { force: true }); throw e; }
     },
-    /** Removes stored files nothing points to. Recent ones stay: they may be about to be used. */
+    /** One consistent copy of the database a day, the last seven kept. Files never change, so they need no copy. */
+    backup(name = today()) {
+      const at = path.join(copies, `shelf-${name}.db`);
+      if (fs.existsSync(at)) return null;
+      fs.mkdirSync(copies, { recursive: true });
+      fs.rmSync(`${at}.part`, { force: true });
+      q('VACUUM INTO ?').run(`${at}.part`);
+      const copy = new DatabaseSync(`${at}.part`, { readOnly: true });
+      const ok = copy.prepare('PRAGMA integrity_check').get().integrity_check === 'ok';
+      copy.close();
+      if (!ok) { fs.rmSync(`${at}.part`); throw new Error('the backup is damaged'); }
+      fs.renameSync(`${at}.part`, at);
+      for (const old of S.backups().slice(7)) fs.rmSync(path.join(copies, `shelf-${old}.db`));
+      S.sweep();
+      return at;
+    },
+    /** Days with a copy, newest first. */
+    backups: () => fs.existsSync(copies) ? fs.readdirSync(copies).map(f => /^shelf-(\d{4}-\d\d-\d\d)\.db$/.exec(f)?.[1]).filter(Boolean).sort().reverse() : [],
+    /** Removes stored files nothing points to, not even a copy. Recent ones stay: they may be about to be used. */
     sweep(age = 3600e3) {
-      const used = new Set(q('SELECT sha256 h FROM files UNION SELECT icon FROM projects WHERE icon IS NOT NULL UNION SELECT sha FROM images').all().map(r => r.h));
+      const inUse = d => d.prepare('SELECT sha256 h FROM files UNION SELECT icon FROM projects WHERE icon IS NOT NULL UNION SELECT sha FROM images').all().map(r => r.h);
+      const used = new Set(inUse(db));
+      for (const day of S.backups()) { const copy = new DatabaseSync(path.join(copies, `shelf-${day}.db`), { readOnly: true }); try { for (const h of inUse(copy)) used.add(h); } finally { copy.close(); } }
       for (const f of fs.readdirSync(blobs)) if (!used.has(f) && Date.now() - fs.statSync(path.join(blobs, f)).mtimeMs > age) fs.rmSync(path.join(blobs, f));
     },
 
