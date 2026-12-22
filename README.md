@@ -22,7 +22,8 @@ npm test
 |---|---|---|
 | `SITE_NAME` | サイトの名前 | `CraftShelf` |
 | `SITE_URL` | 公開するアドレス | `http://localhost:8200` |
-| `SITE_OWNER` | 作者の名前（GitHub） | `AxAce67` |
+| `SITE_AUTHOR` | 作者として出す名前 | `AKi` |
+| `SITE_GITHUB` | GitHub のアカウント（リンク先） | `AxAce67` |
 | `HOST` / `PORT` | 待ち受ける場所 | `127.0.0.1` / `8200` |
 | `DATA_DIR` | データを置く場所 | `data/` |
 | `CLIENT_IP_HEADER` | プロキシの後ろで、見た人のアドレスが入るヘッダー（Cloudflare なら `cf-connecting-ip`） | なし |

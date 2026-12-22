@@ -74,7 +74,7 @@ ${description && html`<meta name="description" content="${description}"><meta pr
 <a class="lang" href="${other}${c.url.search}" lang="${c.lang === 'en' ? 'ja' : 'en'}">${c.lang === 'en' ? '日本語' : 'English'}</a>
 </div></header>
 <main class="wrap">${body}</main>
-<footer><div class="wrap"><span>© ${config.owner}</span><a href="https://github.com/${config.owner}">GitHub</a><a href="${c.base}/feed.xml">RSS</a>
+<footer><div class="wrap"><span>© ${config.author}</span><a href="https://github.com/${config.github}">GitHub</a><a href="${c.base}/feed.xml">RSS</a>
 <small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div></footer></body></html>`;
 }
 
@@ -123,7 +123,7 @@ ${facet('cat', c.t('カテゴリ', 'Category'), pairs(CATEGORIES))}${facet('on',
 <select data-param="sort" aria-label="${c.t('並び順', 'Sort')}">${[['', c.t('更新が新しい順', 'Recently updated')], ['downloads', c.t('ダウンロードが多い順', 'Most downloaded')], ['name', c.t('名前順', 'Name')]].map(([v, l]) => html`<option value="${v}"${v === sort ? raw(' selected') : ''}>${l}</option>`)}</select></div></div>
 ${chosen.length > 0 && html`<p class="chosen">${chosen.map(([k, l]) => html`<a data-live href="${link({ [k]: '' })}" aria-label="${c.t(`${l} を外す`, `Remove ${l}`)}">${l}${glyph('close')}</a>`)}${chosen.length > 1 && html`<a data-live class="clear" href="${c.base || '/'}">${c.t('すべて外す', 'Clear all')}</a>`}</p>`}
 ${found.length ? html`<ul class="list">${found.map(row)}</ul>` : html`<div class="empty"><h2>${c.t('見つかりませんでした', 'No results')}</h2><p>${c.t('別の言葉で探すか、絞り込みを外してください。', 'Try other words or remove a filter.')}</p><a data-live class="button plain" href="${c.base || '/'}">${c.t('すべて表示', 'Show all')}</a></div>`}</div></div>`;
-  return layout(c, { body, nav: 'list', hidden: { ...f, q: '', sort }, description: c.t(`${config.owner} が作った Minecraft サーバー用プラグインの配布ページ`, `Plugins for Minecraft servers made by ${config.owner}`) });
+  return layout(c, { body, nav: 'list', hidden: { ...f, q: '', sort }, description: c.t(`${config.author} が作った Minecraft サーバー用プラグイン`, `Plugins for Minecraft servers made by ${config.author}`) });
 }
 
 /** The newest file for a Minecraft version and a server type. */
@@ -200,7 +200,7 @@ export function feed(c, projects) {
   const list = recent(projects, 30);
   return html`<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${c.lang}"><title>${config.name}</title><id>${config.url}${c.base}/</id><link href="${config.url}${c.base}/"/><link rel="self" href="${config.url}${c.base}/feed.xml"/>
-<updated>${list[0]?.v.date ?? '2026-01-01T00:00:00Z'}</updated><author><name>${config.owner}</name></author>
+<updated>${list[0]?.v.date ?? '2026-01-01T00:00:00Z'}</updated><author><name>${config.author}</name></author>
 ${list.map(({ p, v }) => { const u = `${config.url}${c.base}/p/${p.slug}/v/${enc(v.number)}`; return html`<entry><title>${p.name} ${v.number}</title><id>${u}</id><link href="${u}"/><updated>${v.date}</updated><content type="html">${markdown(c.text(v, 'changelog'))}</content></entry>`; })}</feed>`;
 }
 /** Every public page, for search engines. */

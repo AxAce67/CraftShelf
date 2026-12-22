@@ -5,7 +5,8 @@ const env = process.env;
 export const config = {
   name: env.SITE_NAME ?? 'CraftShelf',
   url: (env.SITE_URL ?? 'http://localhost:8200').replace(/\/$/, ''),
-  owner: env.SITE_OWNER ?? 'AxAce67',
+  author: env.SITE_AUTHOR ?? 'AKi',
+  github: env.SITE_GITHUB ?? 'AxAce67',
   port: Number(env.PORT ?? 8200),
   host: env.HOST ?? '127.0.0.1',
   data: path.resolve(env.DATA_DIR ?? path.join(import.meta.dirname, '..', 'data')),
