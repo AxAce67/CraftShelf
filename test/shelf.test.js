@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
@@ -15,6 +16,7 @@ const { formatRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
 const { markdown } = await import('../src/markdown.js');
 const { openStore } = await import('../src/store.js');
+const { changelogOf, releaseWatcher, splitNotes, supports } = await import('../src/releases.js');
 
 /** A one-file zip, enough to look like a plugin. */
 function zip(name, text) {
@@ -181,4 +183,30 @@ test('Crawlers are not counted as downloads', () => {
   const chrome = 'Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36';
   for (const h of [{}, { 'user-agent': 'Googlebot/2.1' }, { 'user-agent': chrome }]) assert.equal(isRobot(h), true);
   for (const h of [{ 'user-agent': 'curl/8.7' }, { 'user-agent': 'Wget/1.21' }, { 'user-agent': chrome, 'sec-fetch-mode': 'navigate' }]) assert.equal(isRobot(h), false);
+});
+
+test('A new GitHub release is added once, and never comes back after it is deleted', async () => {
+  assert.equal(changelogOf('# C\n\n## 1.1.0 - 2026\n\n- b\n\n## 1.0.0\n\n- a\n', '1.0.0'), '- a');
+  assert.deepEqual(splitNotes('- b\n\n---\n\n### 日本語\n\n- い'), { en: '- b', ja: '- い' });
+  assert.deepEqual(supports('Mod-2.0+26.3.jar', { loaders: ['fabric'], oldest: null }, []), { loaders: ['fabric'], games: ['26.3'] });
+
+  store.saveProject(null, { slug: 'watched', name: 'Watched', type: 'plugin', published: true, source_url: 'https://github.com/AxAce67/Watched' });
+  const old = store.saveVersion(store.project('watched'), '1.0.0', {});
+  store.addFile(old, { name: 'Watched-1.0.0.jar', size: 1, hash: '0'.repeat(64), loaders: ['paper', 'purpur'], games: ['1.21.8', '26.3'] });
+  store.saveVersion(store.project('watched'), '1.0.0', { published: true });
+  const file = jar('1.1.0'), at = 'https://github.com/AxAce67/Watched/releases/download/v1.1.0/Watched-1.1.0.jar';
+  let digest = 'sha256:' + 'f'.repeat(64);
+  const release = tag => ({ tag_name: tag, draft: false, prerelease: true, published_at: '2026-01-02T00:00:00Z', body: '', assets: [{ name: 'Watched-1.1.0.jar', size: file.length, digest, browser_download_url: at }] });
+  const get = async url => url.includes('api.github.com') ? Response.json([release('v1.1.0'), release('v1.0.0')])
+    : url === at ? new Response(file) : new Response('## 1.1.0\n\n- New', { status: 200 });
+  const watcher = releaseWatcher(store, { get });
+  assert.equal((await watcher.check()).errors.length, 1, 'a file that differs from the one GitHub names is refused');
+  assert.equal(store.project('watched', { drafts: true }).versions.length, 1);
+  digest = `sha256:${createHash('sha256').update(file).digest('hex')}`;
+  assert.deepEqual((await watcher.check()).errors, []);
+  const v = store.project('watched').versions.find(x => x.number === '1.1.0');
+  assert.deepEqual([v.channel, v.changelog_en, v.files[0].games], ['beta', '- New', ['1.21.8', '26.3']]);
+  store.deleteVersion(v.id);
+  await watcher.check();
+  assert.equal(store.project('watched', { drafts: true }).versions.length, 1);
 });

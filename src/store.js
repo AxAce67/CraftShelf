@@ -35,6 +35,7 @@ export function openStore(dir = config.data) {
       caption_ja TEXT NOT NULL DEFAULT '', caption_en TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS daily(project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE, day TEXT NOT NULL,
       count INTEGER NOT NULL, PRIMARY KEY(project_id, day));
+    CREATE TABLE IF NOT EXISTS releases(project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(project_id, tag));
     CREATE TABLE IF NOT EXISTS cards(key TEXT PRIMARY KEY, sha TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, used TEXT);`);
@@ -140,6 +141,9 @@ export function openStore(dir = config.data) {
       if (published && !old.published) q('UPDATE projects SET updated=max(updated, ?) WHERE id=?').run(date, project.id);
       return q('SELECT * FROM versions WHERE project_id=? AND number=?').get(project.id, number);
     },
+    /** GitHub releases already dealt with, so a version deleted here does not come back. */
+    releaseSeen: (id, tag) => !!q('SELECT 1 FROM releases WHERE project_id=? AND tag=?').get(id, tag),
+    markRelease(id, tag) { q('INSERT OR IGNORE INTO releases VALUES(?,?)').run(id, tag); },
     deleteVersion(id) { q('DELETE FROM versions WHERE id=?').run(id); S.sweep(); },
 
     // Files

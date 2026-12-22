@@ -17,5 +17,7 @@ export const config = {
   data: path.resolve(env.DATA_DIR ?? path.join(import.meta.dirname, '..', 'data')),
   // Header holding the visitor's address when behind a proxy (e.g. cf-connecting-ip). Empty: use the socket.
   ipHeader: (env.CLIENT_IP_HEADER ?? '').toLowerCase(),
+  // How often to look for new GitHub releases. 0: never.
+  releaseMinutes: Number(env.RELEASE_CHECK_MINUTES ?? 30),
   maxUpload: Number(env.MAX_UPLOAD_MB ?? 200) * 1024 * 1024,
 };

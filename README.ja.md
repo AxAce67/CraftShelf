@@ -54,6 +54,7 @@ docker exec -it <コンテナ> node scripts/password.js
 | `HOST` / `PORT` | 待ち受ける場所 | `127.0.0.1` / `8200` |
 | `DATA_DIR` | データを置く場所 | `data/` |
 | `CLIENT_IP_HEADER` | プロキシの後ろで、見た人のアドレスが入るヘッダー（Cloudflare なら `cf-connecting-ip`） | なし |
+| `RELEASE_CHECK_MINUTES` | GitHub の新しいリリースを確認する間隔（分）。`0` で確認しない | `30` |
 | `MAX_UPLOAD_MB` | 送れるファイルの大きさ | `200` |
 
 ## 中身

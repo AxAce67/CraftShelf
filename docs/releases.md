@@ -1,5 +1,19 @@
 # Publish from GitHub releases automatically
 
+CraftShelf looks at GitHub every 30 minutes (`RELEASE_CHECK_MINUTES`, `0` turns it off) and adds new releases by itself. The plugin's repository needs no setup.
+
+- The work's source code URL must be a public repository of the account in `SITE_GITHUB`.
+- Every `.jar` and `.mrpack` of the release is taken and checked against the SHA-256 that GitHub gives.
+- Supported servers and Minecraft versions follow the same file of the version before. A name ending in `+1.21.1.jar` means that version only.
+- With nothing to follow, such as a first version, the release becomes a draft. Check the Minecraft versions in the admin pages and publish it.
+- Changes come from `CHANGELOG.md` at the release's tag, or else from the release notes. Japanese is the part of the notes under a `### 日本語` heading.
+- A prerelease becomes a beta. A version deleted on the site does not come back.
+- "GitHub のリリース" in the admin pages shows the last check and any problem, and can check at once.
+
+## Send from GitHub Actions instead
+
+For repositories of another account, or to publish without the wait.
+
 1. Make a key under "API の鍵" (API keys) in the admin pages.
 2. Add it to the plugin's repository as the secret `SHELF_TOKEN`.
 3. Put the file below at `.github/workflows/shelf.yml` and change `SHELF`, `SLUG` and `MC`.

@@ -38,7 +38,7 @@ export const isRobot = h => {
   return !agent || /bot|crawl|spider|scan|preview|headless|monitor/i.test(agent) || (/^Mozilla/.test(agent) && !h['sec-fetch-mode']);
 };
 
-export function createApp(store) {
+export function createApp(store, releases) {
   const tries = limiter(8, 15 * 60e3), counted = new Map();
   const salt = randomBytes(16);
 
@@ -163,8 +163,9 @@ export function createApp(store) {
       return go(res, '/admin');
     }
     if (!c.admin) { if (req.method === 'PUT') throw new Bad('ログインし直してください', 401); return go(res, '/admin/login'); }
-    if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.recentDownloads));
+    if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.recentDownloads, releases?.status));
     if (parts[0] === 'logout' && post) { store.endSession(cookie(req)); res.setHeader('set-cookie', 'shelf=; Path=/; Max-Age=0'); return go(res, '/'); }
+    if (parts[0] === 'releases' && post && releases) { await releases.check(); return go(res, '/admin'); }
     if (parts[0] === 'preview' && post) return send(res, 200, 'text/html; charset=utf-8', markdown(await body(req)));
     if (parts[0] === 'tokens') {
       let fresh;

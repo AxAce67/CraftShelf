@@ -54,6 +54,7 @@ The data is in `/data`.
 | `HOST` / `PORT` | Where to listen | `127.0.0.1` / `8200` |
 | `DATA_DIR` | Where the data is kept | `data/` |
 | `CLIENT_IP_HEADER` | Behind a proxy, the header with the visitor's address (`cf-connecting-ip` for Cloudflare) | none |
+| `RELEASE_CHECK_MINUTES` | How often to look for new GitHub releases (`0`: never) | `30` |
 | `MAX_UPLOAD_MB` | Largest file that can be sent | `200` |
 
 ## What is inside
