@@ -66,3 +66,91 @@ document.addEventListener('keydown', e => {
 });
 if ($('#browse')) addEventListener('popstate', () => browse(new URL(location), { push: false }));
 if (location.hash === '#download') { $('#get')?.showModal(); history.replaceState(null, '', location.pathname + location.search); }
+
+/** The picture viewer. Pictures of the work open together; those inside a text open with the others in that text. */
+const viewer = (() => {
+  const en = document.documentElement.lang === 'en', say = (ja, e) => en ? e : ja;
+  const line = d => `<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
+  let box, list = [], at = 0;
+  const part = s => box.querySelector(s);
+  function build() {
+    box = Object.assign(document.createElement('dialog'), { className: 'viewer', ariaLabel: say('画像', 'Pictures') });
+    box.innerHTML = `<header><span aria-live="polite"></span><a target="_blank" rel="noopener" aria-label="${say('画像だけを新しいタブで開く', 'Open the picture in a new tab')}" title="${say('新しいタブで開く', 'Open in a new tab')}">${line('<path d="M6 3.5h6.5V10M12 4 4 12"/>')}</a>
+<button type="button" class="shut" aria-label="${say('閉じる', 'Close')}" title="${say('閉じる', 'Close')}">${line('<path d="m4 4 8 8M12 4l-8 8"/>')}</button></header>
+<div class="stage" tabindex="-1" autofocus><img alt="" draggable="false"><i class="spin"></i><button type="button" class="go back" aria-label="${say('前の画像', 'Previous')}">${line('<path d="M10 3 5 8l5 5"/>')}</button><button type="button" class="go next" aria-label="${say('次の画像', 'Next')}">${line('<path d="m6 3 5 5-5 5"/>')}</button></div>
+<footer><p></p><div class="reel"></div></footer>`;
+    document.body.append(box);
+    const stage = part('.stage'), img = part('.stage img');
+    box.addEventListener('click', e => {
+      if (e.target.closest('.shut') || e.target === stage && !stage.classList.contains('big')) return box.close();
+      const go = e.target.closest('.go'), pick = e.target.closest('.reel button');
+      if (go) show(at + (go.matches('.next') ? 1 : -1));
+      else if (pick) show([...pick.parentNode.children].indexOf(pick));
+      else if (e.target === img) zoom(e);
+    });
+    box.addEventListener('keydown', e => {
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: list.length - 1 }[e.key];
+      if (to !== undefined && !stage.classList.contains('big')) { e.preventDefault(); show(to); }
+    });
+    let from = null;
+    stage.addEventListener('touchstart', e => { from = e.touches.length === 1 && !stage.classList.contains('big') && !(visualViewport?.scale > 1) ? e.touches[0] : null; }, { passive: true });
+    stage.addEventListener('touchend', e => {
+      if (!from || e.touches.length) return;
+      const x = e.changedTouches[0].clientX - from.clientX, y = e.changedTouches[0].clientY - from.clientY;
+      from = null;
+      if (Math.abs(x) > 45 && Math.abs(x) > Math.abs(y) * 1.5) show(at + (x < 0 ? 1 : -1)); else if (y > 90 && y > Math.abs(x) * 1.5) box.close();
+    }, { passive: true });
+    // The browser's back button closes the viewer instead of leaving the page.
+    box.addEventListener('close', () => { if (history.state?.viewer) history.back(); });
+    addEventListener('popstate', () => { if (box.open) box.close(); });
+    addEventListener('resize', fits);
+  }
+  /** Whether a click has anything to enlarge. */
+  function fits() { const i = part('.stage img'), s = part('.stage'); if (!s.classList.contains('big')) s.classList.toggle('can', i.naturalWidth > i.clientWidth + 8); }
+  /** Full size and back, keeping the clicked spot under the pointer. */
+  function zoom(e) {
+    const stage = part('.stage'), img = part('.stage img'), r = img.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    if (stage.classList.contains('big')) { stage.classList.remove('big'); return fits(); }
+    if (!stage.classList.contains('can')) return;
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    stage.classList.add('big');
+    stage.scrollTo(x * img.offsetWidth - (e.clientX - s.left), y * img.offsetHeight - (e.clientY - s.top));
+  }
+  async function show(n) {
+    at = (n + list.length) % list.length;
+    const { src, text, alt } = list[at], stage = part('.stage'), img = part('.stage img');
+    stage.classList.remove('big', 'can');
+    const slow = setTimeout(() => stage.classList.add('wait'), 120), mine = at;
+    part('header span').textContent = list.length > 1 ? `${at + 1} / ${list.length}` : '';
+    part('header a').href = src;
+    part('footer p').textContent = text;
+    [...part('.reel').children].forEach((b, i) => { if (i === at) { b.setAttribute('aria-current', 'true'); b.scrollIntoView({ block: 'nearest', inline: 'center' }); } else b.removeAttribute('aria-current'); });
+    const next = new Image(); next.src = src;
+    try { await next.decode(); } catch { /* the browser shows its own mark for a broken picture */ }
+    clearTimeout(slow);
+    if (mine !== at) return;
+    img.src = src; img.alt = alt; stage.classList.remove('wait');
+    requestAnimationFrame(fits);
+    if (list.length > 1) for (const i of [at + 1, at - 1]) new Image().src = list[(i + list.length) % list.length].src;
+  }
+  return (imgs, first) => {
+    if (!box) build();
+    list = imgs.map(i => ({ src: i.closest('a[data-view]')?.href ?? i.src, text: i.dataset.caption ?? i.alt, alt: i.alt }));
+    part('.reel').hidden = part('.back').hidden = part('.next').hidden = list.length < 2;
+    part('.reel').replaceChildren(...list.map((p, n) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', p.text || `${n + 1}`); b.append(Object.assign(new Image(), { src: p.src, alt: '' })); return b; }));
+    part('.stage img').removeAttribute('src');
+    history.pushState({ viewer: true }, '');
+    box.showModal();
+    show(first);
+  };
+})();
+const plain = i => !i.closest('a') && i.naturalWidth > 200;
+document.addEventListener('mouseover', e => { if (e.target.matches?.('.main .md img') && plain(e.target)) e.target.dataset.zoom = ''; });
+document.addEventListener('click', e => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+  const shot = e.target.closest('a[data-view]'), inText = e.target.matches('.main .md img') && plain(e.target);
+  if (!shot && !inText) return;
+  e.preventDefault();
+  const all = shot ? [...document.querySelectorAll('a[data-view] img')] : [...e.target.closest('.md').querySelectorAll('img')].filter(plain);
+  viewer(all, all.indexOf(shot ? shot.querySelector('img') : e.target));
+});

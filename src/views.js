@@ -185,9 +185,11 @@ export function projectPage(c, p, games, tab, only = null) {
 <div>${c.text(v, 'changelog') && html`<div class="md">${raw(markdown(c.text(v, 'changelog')))}</div>`}
 ${v.files.length > 3 && !only ? html`<details class="assets"><summary>${c.t(`ファイル ${v.files.length} 個`, `${v.files.length} files`)}</summary>${files(v)}</details>` : files(v)}</div></article>`;
   const shown = only ? [only] : p.versions;
+  // A picture that opens in the viewer (site.js); without scripts, the picture itself. "more" counts those not shown.
+  const shot = (i, kind, more = 0) => html`<a class="shot ${kind}" data-view href="/media/${i.sha}"${kind === 'rest' ? raw(' hidden') : ''}><img src="/media/${i.sha}" alt="${c.text(i, 'caption') || c.t(`${p.name} の画像`, `Picture of ${p.name}`)}" data-caption="${c.text(i, 'caption')}"${kind === 'lead' ? '' : raw(' loading="lazy"')}>${more > 0 && html`<span class="more-shots">+${more}</span>`}</a>`;
   const main = tab === 'versions' ? html`${only && html`<p class="crumb"><a href="${at}/versions">${c.t('すべてのバージョン', 'All versions')}</a> / v${only.number}</p>`}${shown.length ? shown.map(release) : html`<p class="empty">${c.t('まだ公開されていません。', 'Nothing has been released yet.')}</p>`}`
-    : tab === 'images' ? html`<div class="pictures">${p.images.map(i => html`<figure><a href="/media/${i.sha}"><img src="/media/${i.sha}" alt="${c.text(i, 'caption')}" loading="lazy"></a>${c.text(i, 'caption') && html`<figcaption>${c.text(i, 'caption')}</figcaption>`}</figure>`)}</div>`
-      : html`${p.images[0] && html`<a class="lead" href="${at}/images"><img src="/media/${p.images[0].sha}" alt="${c.text(p.images[0], 'caption')}"></a>`}<div class="md">${about ? raw(about) : html`<p class="empty">${c.t('説明はまだありません。', 'No description yet.')}</p>`}</div>`;
+    : tab === 'images' ? html`<div class="pictures">${p.images.map(i => html`<figure>${shot(i, '')}${c.text(i, 'caption') && html`<figcaption>${c.text(i, 'caption')}</figcaption>`}</figure>`)}</div>`
+      : html`${p.images[0] && html`<div class="shots">${shot(p.images[0], 'lead')}${p.images.length > 1 && html`<div class="strip">${p.images.slice(1).map((i, n) => shot(i, n < 4 ? '' : 'rest', n === 3 ? p.images.length - 5 : 0))}</div>`}</div>`}<div class="md">${about ? raw(about) : html`<p class="empty">${c.t('説明はまだありません。', 'No description yet.')}</p>`}</div>`;
 
   const body = html`${!p.published && html`<p class="notice">下書きです。自分にだけ見えています。</p>`}
 <div class="head">${icon(p, 80)}<div class="title"><h1>${p.name}</h1><p>${c.text(p, 'summary')}</p>
