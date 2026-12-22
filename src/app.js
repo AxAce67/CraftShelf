@@ -1,5 +1,6 @@
 // Takes each request to the right page, file or API call.
 import { createHash, randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
@@ -31,6 +32,12 @@ async function form(req) {
   return { get: k => f.get(k) ?? '', all: k => f.getAll(k), has: k => f.has(k), ...Object.fromEntries(f) };
 }
 
+/** Crawlers fetch every link. They say so, or claim to be a browser without the headers that every browser sends. */
+export const isRobot = h => {
+  const agent = h['user-agent'] ?? '';
+  return !agent || /bot|crawl|spider|scan|preview|headless|monitor/i.test(agent) || (/^Mozilla/.test(agent) && !h['sec-fetch-mode']);
+};
+
 export function createApp(store) {
   const tries = limiter(8, 15 * 60e3), counted = new Map();
   const salt = randomBytes(16);
@@ -39,8 +46,14 @@ export function createApp(store) {
   const cookie = req => /(?:^|;\s*)shelf=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
   const secure = config.url.startsWith('https:') ? '; Secure' : '';
 
-  const send = (res, status, type, data, headers = {}) => { res.writeHead(status, { 'content-type': type, ...headers }); res.end(data); };
-  const page = (res, h, status = 200) => send(res, status, 'text/html; charset=utf-8', String(h), { 'cache-control': 'no-cache' });
+  const send = (res, status, type, data, headers = {}) => {
+    if (/^text|json|xml|javascript/.test(type) && data.length > 1400) {
+      headers = { ...headers, vary: 'accept-encoding' };
+      if (/\bgzip\b/.test(res.req.headers['accept-encoding'] ?? '')) { data = gzipSync(data); headers['content-encoding'] = 'gzip'; }
+    }
+    res.writeHead(status, { 'content-type': type, ...headers }); res.end(data);
+  };
+  const page = (res, h, status = 200) => send(res, status, 'text/html; charset=utf-8', String(h), { 'cache-control': 'no-cache, no-transform' }); // no-transform: a proxy must not add scripts (Cloudflare's analytics)
   const json = (res, o, status = 200) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(o), { 'cache-control': 'no-cache' });
   const go = (res, to) => { res.writeHead(303, { location: to }); res.end(); };
 
@@ -62,7 +75,7 @@ export function createApp(store) {
     if (req.headers['if-none-match'] === headers.etag) { res.writeHead(304, { etag: headers.etag }); res.end(); return true; }
     res.writeHead(200, { 'content-type': name.endsWith('.jar') ? 'application/java-archive' : 'application/zip', ...headers });
     if (req.method === 'HEAD') { res.end(); return true; }
-    if (!isAdmin && firstToday(req, f)) store.countDownload(p, f);
+    if (!isAdmin && !isRobot(req.headers) && firstToday(req, f)) store.countDownload(p, f);
     fs.createReadStream(store.blobPath(f.sha256)).on('error', () => res.destroy()).pipe(res);
     return true;
   }

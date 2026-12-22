@@ -69,7 +69,7 @@ The data is in `/data`.
 | `scripts/import.js` | Takes in the plugins from the folders next to this one |
 | `texts/` | The first descriptions and changelogs. Only used to fill an empty site; after that they are edited in the admin pages |
 
-The same person downloading the same file many times in a day is counted once.
+The same person downloading the same file many times in a day is counted once. Crawlers are not counted.
 To publish from GitHub releases automatically, see [docs/releases.md](docs/releases.md).
 
 ## License

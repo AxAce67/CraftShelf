@@ -9,7 +9,7 @@ import { deflateRawSync } from 'node:zlib';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
 process.env.DATA_DIR = dir;
-const { createApp } = await import('../src/app.js');
+const { createApp, isRobot } = await import('../src/app.js');
 const { setPassword } = await import('../src/auth.js');
 const { formatRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
@@ -175,4 +175,10 @@ test('The about page is there in both languages and linked from every page', asy
     assert.match(text, new RegExp(`<section id="privacy"><h2>${word}`));
     assert.ok(text.includes(`href="${at}#privacy"`));
   }
+});
+
+test('Crawlers are not counted as downloads', () => {
+  const chrome = 'Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36';
+  for (const h of [{}, { 'user-agent': 'Googlebot/2.1' }, { 'user-agent': chrome }]) assert.equal(isRobot(h), true);
+  for (const h of [{ 'user-agent': 'curl/8.7' }, { 'user-agent': 'Wget/1.21' }, { 'user-agent': chrome, 'sec-fetch-mode': 'navigate' }]) assert.equal(isRobot(h), false);
 });
