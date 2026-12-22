@@ -34,6 +34,9 @@ const GLYPHS = {
   auto: '<rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.2"/><path d="M5.5 14h5"/>',
   light: '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1"/>',
   dark: '<path d="M13.6 9.6A6 6 0 1 1 6.4 2.4a4.8 4.8 0 0 0 7.2 7.2z"/>',
+  clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.4 1.6"/>',
+  cube: '<path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.7 5.1 8 8.2l5.3-3.1M8 8.2v5.8"/>',
+  server: '<rect x="2" y="2.5" width="12" height="4.6" rx="1.2"/><rect x="2" y="8.9" width="12" height="4.6" rx="1.2"/><path d="M4.8 4.8h.1M4.8 11.2h.1"/>',
   file: '<path d="M4 1.8h5L12.5 5v9.2H4zM9 1.8V5h3.5"/>',
 };
 const glyph = name => raw(`<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${GLYPHS[name]}</svg>`);
@@ -131,9 +134,10 @@ export function listPage(c, projects, games) {
     const direct = hit.v.files.length === 1, to = new URLSearchParams(Object.entries({ mc: f.mc, on: f.on }).filter(([, v]) => v)).toString();
     return html`<a class="button plain get" href="${direct ? fileUrl(p, hit.v, hit.f) : `${c.base}/p/${p.slug}${to && `?${to}`}#download`}" aria-label="${c.t(`${p.name} をダウンロード`, `Download ${p.name}`)}">${glyph('download')}${c.t('ダウンロード', 'Download')}</a>`;
   };
-  const row = p => html`<li>${icon(p, 64)}<div class="what"><h3><a href="${c.base}/p/${p.slug}">${p.name}</a>${!p.published && draft(c)}</h3>
+  const row = p => html`<li>${icon(p, 64)}<div class="what"><h3><a href="${c.base}/p/${p.slug}">${p.name}</a>${p.latest && channel(c, p.latest)}${!p.published && draft(c)}</h3>
 <p>${c.text(p, 'summary')}</p>
-<p class="meta">${p.latest && html`<span>v${p.latest.number}${channel(c, p.latest)}</span><span>${ago(c, p.latest.date)}</span>`}${p.games.length > 0 && html`<span>Minecraft ${formatRange(p.games, games)}</span><span>${names(p.loaders)}</span>`}${p.downloads > 0 && html`<span>${c.t(`${num(p.downloads)} ダウンロード`, `${num(p.downloads)} downloads`)}</span>`}</p></div>${get(p)}</li>`;
+<p class="tags">${p.categories.map(k => CATEGORIES[k] && html`<span>${c.of(CATEGORIES[k])}</span>`)}${p.downloads > 0 && html`<small title="${c.t('ダウンロード数', 'Downloads')}">${glyph('download')}${num(p.downloads)}</small>`}</p></div>
+${p.latest && html`<ul class="facts"><li title="${c.t('対応する Minecraft', 'Minecraft versions')}">${glyph('cube')}${formatRange(p.games, games)}</li><li title="${c.t('対応サーバー', 'Servers')}: ${names(p.loaders)}">${glyph('server')}${p.loaders.length > 3 ? html`${names(p.loaders.slice(0, 2))}<span class="n">+${p.loaders.length - 2}</span>` : names(p.loaders)}</li><li title="${c.t('更新', 'Updated')}">${glyph('clock')}${ago(c, p.latest.date)}<span class="n">v${p.latest.number}</span></li></ul>`}${get(p)}</li>`;
 
   const body = html`<div id="browse" class="browse"><aside id="facets">
 ${facet('cat', c.t('カテゴリ', 'Category'), pairs(CATEGORIES))}${facet('on', c.t('サーバー', 'Server'), LOADERS)}${new Set(projects.map(p => p.type)).size > 1 && facet('type', c.t('種類', 'Kind'), pairs(TYPES))}
@@ -187,7 +191,7 @@ ${v.files.length > 3 && !only ? html`<details class="assets"><summary>${c.t(`フ
 
   const body = html`${!p.published && html`<p class="notice">下書きです。自分にだけ見えています。</p>`}
 <div class="head">${icon(p, 80)}<div class="title"><h1>${p.name}</h1><p>${c.text(p, 'summary')}</p>
-${p.latest && html`<p class="meta"><span>v${p.latest.number}${channel(c, p.latest)}</span><span>${c.t('更新', 'Updated')} ${ago(c, p.latest.date)}</span>${p.downloads > 0 && html`<span>${c.t(`${num(p.downloads)} ダウンロード`, `${num(p.downloads)} downloads`)}</span>`}</p>`}</div>
+${p.latest && html`<p class="meta"><span>${glyph('file')}v${p.latest.number}${channel(c, p.latest)}</span><span>${glyph('clock')}${ago(c, p.latest.date)}</span>${p.downloads > 0 && html`<span>${glyph('download')}${c.t(`${num(p.downloads)} ダウンロード`, `${num(p.downloads)} downloads`)}</span>`}</p>`}</div>
 <div class="do">${c.admin && html`<a class="button plain" href="/admin/p/${p.slug}">編集</a>`}${p.latest && html`<a class="button big" href="${at}/versions" data-open="get">${glyph('download')}${c.t('ダウンロード', 'Download')}</a>`}</div></div>
 <nav class="tabs">${link('about', at, c.t('説明', 'Overview'))}${link('versions', `${at}/versions`, c.t('バージョン', 'Versions'), p.versions.length)}${p.images.length > 0 && link('images', `${at}/images`, c.t('画像', 'Images'), p.images.length)}</nav>
 <div class="cols"><div class="main">${main}</div>

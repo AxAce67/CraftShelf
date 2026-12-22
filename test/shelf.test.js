@@ -216,14 +216,19 @@ test('A new GitHub release is added once, and never comes back after it is delet
   const release = tag => ({ tag_name: tag, draft: false, prerelease: true, published_at: '2026-01-02T00:00:00Z', body: '', assets: [{ name: 'Watched-1.1.0.jar', size: file.length, digest, browser_download_url: at }] });
   const get = async url => url.includes('api.github.com') ? Response.json([release('v1.1.0'), release('v1.0.0')])
     : url === at ? new Response(file) : new Response('## 1.1.0\n\n- New', { status: 200 });
+  const early = releaseWatcher(store, { get, settle: Date.now() - Date.parse('2026-01-02') + 60e3 });
+  await early.check();
+  assert.deepEqual([early.status.waiting, early.status.added], [['Watched 1.1.0'], []], 'a release just out waits for its files');
   const watcher = releaseWatcher(store, { get });
   assert.equal((await watcher.check()).errors.length, 1, 'a file that differs from the one GitHub names is refused');
   assert.equal(store.project('watched', { drafts: true }).versions.length, 1);
   digest = `sha256:${createHash('sha256').update(file).digest('hex')}`;
   assert.deepEqual((await watcher.check()).errors, []);
+  assert.deepEqual(watcher.status.added, ['Watched 1.1.0']);
   const v = store.project('watched').versions.find(x => x.number === '1.1.0');
   assert.deepEqual([v.channel, v.changelog_en, v.files[0].games], ['beta', '- New', ['1.21.8', '26.3']]);
   store.deleteVersion(v.id);
   await watcher.check();
+  assert.deepEqual(watcher.status.added, [], 'only what the latest check added');
   assert.equal(store.project('watched', { drafts: true }).versions.length, 1);
 });

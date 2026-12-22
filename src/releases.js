@@ -32,8 +32,8 @@ export function supports(name, info, files) {
 }
 
 export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
-  const status = { at: null, added: [], errors: [] };
-  let running = null;
+  const status = { at: null, added: [], waiting: [], errors: [] }; // of the latest check
+  let running = null, again = null;
 
   async function ask(url, headers = {}) {
     const r = await get(url, { headers: { 'user-agent': 'CraftShelf', ...headers }, signal: AbortSignal.timeout(120e3) });
@@ -63,7 +63,8 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
     return `${p.name} ${number}${sure ? '' : '（下書き。対応バージョンを確かめてください）'}`;
   }
   async function look() {
-    const added = [], errors = [];
+    const added = [], waiting = [], errors = [];
+    let ready = 0;
     for (const { slug } of store.projects({ drafts: true })) {
       let p = store.project(slug, { drafts: true });
       const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(p?.source_url ?? '')?.[1];
@@ -71,9 +72,11 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
       try {
         const list = await (await ask(`https://api.github.com/repos/${repo}/releases?per_page=20`, { accept: 'application/vnd.github+json' })).json();
         for (const r of list.reverse()) { // oldest first
-          if (r.draft || Date.now() - Date.parse(r.published_at) < settle || store.releaseSeen(p.id, r.tag_name)) continue;
+          if (r.draft || store.releaseSeen(p.id, r.tag_name)) continue;
           // Already here, by hand or by import: leave it, also when it is deleted later.
           if (p.versions.some(v => v.number === r.tag_name.replace(/^v/, ''))) { store.markRelease(p.id, r.tag_name); continue; }
+          const left = settle - (Date.now() - Date.parse(r.published_at));
+          if (left > 0) { waiting.push(`${p.name} ${r.tag_name.replace(/^v/, '')}`); ready = Math.max(ready, left); continue; }
           try { added.push(await take(p, repo, r)); p = store.project(slug, { drafts: true }); }
           catch (e) { errors.push(`${p.name} ${r.tag_name}: ${e.message}`); break; } // tried again next time
         }
@@ -81,8 +84,11 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
     }
     for (const a of added) console.log(new Date().toISOString(), 'release added:', a);
     for (const e of errors) console.error(new Date().toISOString(), 'release check:', e);
-    Object.assign(status, { at: new Date().toISOString(), added: [...added, ...status.added].slice(0, 5), errors });
+    Object.assign(status, { at: new Date().toISOString(), added, waiting, errors });
+    clearTimeout(again);
+    if (ready) again = setTimeout(() => check().catch(e => console.error(new Date().toISOString(), 'release check failed', e)), ready + 2e3).unref();
     return status;
   }
-  return { status, check: () => running ??= look().finally(() => { running = null; }) };
+  const check = () => running ??= look().finally(() => { running = null; });
+  return { status, check };
 }

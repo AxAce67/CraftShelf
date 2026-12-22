@@ -23,15 +23,18 @@ ${error && html`<p class="error" role="alert">${error}</p>`}${saved && html`<p r
 <label>今のパスワード<input type="password" name="password" autocomplete="current-password" required></label>
 <button class="button">保存</button></form>`);
 
+/** One line about the releases on GitHub. What a check added is said once, by admin.js; the table shows it from then on. */
+const releaseBar = r => html`<section id="releases" class="releases" data-added="${r.added.join('、')}" data-waiting="${r.waiting.join('、')}" data-failed="${r.errors.length || ''}"><div><p><strong>GitHub のリリース</strong><span>${r.at ? `${stamp(r.at)} に確認` : 'まだ確認していません'}${config.releaseMinutes > 0 && `（${config.releaseMinutes} 分ごとに自動で確認）`}</span></p>
+<form method="post" action="/admin/releases" data-check><button class="button plain">今すぐ確認</button></form></div>
+${r.waiting.length > 0 && html`<p class="pending">${r.waiting.join('、')} は公開されたばかりです。ファイルがそろうのを待って、5 分ほどで自動で追加します。</p>`}
+${r.errors.length > 0 && html`<div class="error" role="alert"><p>追加できなかったものがあります。次の確認でまた試します。</p><ul>${r.errors.map(e => html`<li>${e}</li>`)}</ul></div>`}</section>`;
+
 export const homePage = (c, projects, recent, releases) => page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/account">ログイン情報</a><a class="button plain" href="/admin/tokens">API の鍵</a><a class="button" href="/admin/new">作品を追加</a>
 <form method="post" action="/admin/logout"><button class="button plain">ログアウト</button></form></div></div>
-<div class="scroll"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th class="n">7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
+${releases && releaseBar(releases)}
+<div class="scroll" id="works"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th class="n">ダウンロード 7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
 ${projects.map(p => html`<tr><td><a class="named" href="/admin/p/${p.slug}">${icon(p, 24)}${p.name}</a></td><td>${p.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td>
-<td>${p.latest ? `${p.latest.number}（${day(p.latest.date)}）` : '-'}</td><td class="n">${recent(p.id, 7)}</td><td class="n">${recent(p.id, 30)}</td><td class="n">${p.downloads}</td></tr>`)}</tbody></table></div>
-${releases && html`<section class="panel releases"><div class="bar"><h2>GitHub のリリース</h2><form method="post" action="/admin/releases"><button class="button plain">今すぐ確認</button></form></div>
-<p>${releases.at ? `最後の確認: ${stamp(releases.at)}` : 'まだ確認していません。'}${config.releaseMinutes > 0 && ` ${config.releaseMinutes} 分ごとに見て、新しい版があれば自動で公開します。`}</p>
-${releases.added.length > 0 && html`<ul>${releases.added.map(a => html`<li>追加: ${a}</li>`)}</ul>`}
-${releases.errors.length > 0 && html`<p class="error" role="alert">うまくいかなかったもの（次の確認でまた試します）</p><ul>${releases.errors.map(e => html`<li>${e}</li>`)}</ul>`}</section>`}`);
+<td>${p.latest ? html`${p.latest.number}<small class="when">${day(p.latest.date)}</small>` : html`<small>なし</small>`}</td><td class="n">${recent(p.id, 7)}</td><td class="n">${recent(p.id, 30)}</td><td class="n">${p.downloads}</td></tr>`)}</tbody></table></div>`);
 
 const editor = (name, label, value, rows) => html`<label class="edit">${label}<textarea name="${name}" rows="${rows}" data-preview>${value}</textarea></label>`;
 

@@ -1,5 +1,6 @@
 // Uploads, previews and "are you sure" for the owner's pages.
-const toast = (text, bad) => { const t = document.getElementById('toast'); t.textContent = text; t.hidden = false; t.className = bad ? 'bad' : ''; };
+let gone;
+const toast = (text, bad) => { const t = document.getElementById('toast'); t.textContent = text; t.hidden = false; t.className = bad ? 'bad' : ''; clearTimeout(gone); gone = setTimeout(() => { t.hidden = true; }, 6000); };
 
 function put(url, file) {
   return new Promise((ok, no) => {
@@ -39,6 +40,21 @@ for (const area of document.querySelectorAll('[data-preview]')) {
   };
   area.after(out, b);
 }
+// Looking for new releases can take a while: say so, then say once what came of it.
+document.addEventListener('submit', async e => {
+  if (!e.target.matches('[data-check]')) return;
+  e.preventDefault();
+  const b = e.target.querySelector('button'), spin = Object.assign(document.createElement('span'), { className: 'spin' });
+  b.disabled = true; b.replaceChildren(spin, '確認中…');
+  try {
+    const r = await fetch(e.target.action, { method: 'POST' });
+    if (!r.ok) throw new Error();
+    const now = new DOMParser().parseFromString(await r.text(), 'text/html');
+    for (const id of ['releases', 'works']) document.getElementById(id).replaceWith(now.getElementById(id));
+    const { added, waiting, failed } = document.getElementById('releases').dataset;
+    toast(added ? `${added} を追加しました` : failed ? '追加できなかったものがあります' : waiting ? `${waiting} は 5 分ほどで追加します` : '新しい版はありませんでした', !added && !!failed);
+  } catch { b.disabled = false; b.textContent = '今すぐ確認'; toast('確認できませんでした。もう一度試してください', true); }
+});
 // Two clicks instead of a dialog: the first one asks.
 for (const b of document.querySelectorAll('[data-confirm]')) {
   const label = b.textContent;
