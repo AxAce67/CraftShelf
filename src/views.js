@@ -267,8 +267,15 @@ ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次
 export const recent = (projects, n) => projects.flatMap(p => p.versions.filter(v => v.published && v.files.length).map(v => ({ p, v })))
   .sort((a, b) => b.v.date.localeCompare(a.v.date)).slice(0, n);
 
-/** The first few points of a changelog, wrapped lines joined, and how many there are. */
-export const points = (text, n = 3) => text.replace(/([^\x00-\x7f])\n {2,}(?=[^\x00-\x7f])/g, '$1').replace(/\n {2,}(?![-*] |\d)/g, ' ').split('\n').filter(l => /^[-*] /.test(l)).slice(0, n).map(l => l.slice(2));
+/**
+ * The first few points of a changelog, wrapped lines joined, and how many there are. Without the headings around them a fix
+ * would read as if the fault were still there, so those say what they are.
+ */
+export const points = (text, n = 3) => text.replace(/([^\x00-\x7f])\n {2,}(?=[^\x00-\x7f])/g, '$1').replace(/\n {2,}(?![-*] |\d)/g, ' ').split('\n').reduce((s, l) => {
+  if (/^#+ /.test(l)) s.fix = /^#+ (?:(修正)|Fixed)\s*$/.exec(l);
+  else if (/^[-*] /.test(l)) s.all.push((s.fix ? (s.fix[1] ? '修正: ' : 'Fixed: ') : '') + l.slice(2));
+  return s;
+}, { all: [], fix: null }).all.slice(0, n);
 const count = text => text.match(/^[-*] /gm)?.length ?? 0;
 
 /** Works that name each other in their descriptions come first, then those that share a category. */

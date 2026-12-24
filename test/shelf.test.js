@@ -320,6 +320,8 @@ test('A description is laid out for reading, and links lead to the work\'s own s
   assert.match(out, /<section class="feat"><div><h3 id="a">A<\/h3><p>text<\/p><\/div><p><img src="\/media\/c{64}" data-full="\/media\/b{64}"/);
   assert.match(out, /<div class="groups"><section><h3 id="b">B.*<\/ul><\/section><section><h3 id="c">C.*<\/section><\/div><h2 id="three">/);
   assert.deepEqual((await import('../src/views.js')).points('- one\n  more\n  - inner\n- 二\n  つ'), ['one more', '二つ']);
+  assert.deepEqual((await import('../src/views.js')).points('### 追加\n\n- a\n\n### 修正\n\n- b\n  c\n- d', 2), ['a', '修正: b c']);
+  assert.deepEqual((await import('../src/views.js')).points('### Fixed\n\n- b\n\n### Known\n\n- c'), ['Fixed: b', 'c']);
   const p = store.project('texts');
   store.saveProject('texts', { ...p, links: [{ ja: '公式サイト', en: 'Website', url: 'https://texts.example/docs/' }, { url: '' }] });
   const page = await (await call('GET', '/en/p/texts')).text();
