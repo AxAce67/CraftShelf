@@ -2,7 +2,8 @@
 import { config } from './config.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
 import { html, raw } from './html.js';
-import { day, enc, icon, layout, script, size } from './views.js';
+import { markdown } from './markdown.js';
+import { cover, day, enc, icon, layout, script, size } from './views.js';
 
 const stamp = iso => new Date(Date.parse(iso) + 9 * 3600e3).toISOString().slice(0, 16).replaceAll('-', '/').replace('T', ' ');
 const on = (yes, word) => yes ? raw(` ${word}`) : '';
@@ -23,51 +24,112 @@ ${error && html`<p class="error" role="alert">${error}</p>`}${saved && html`<p r
 <label>今のパスワード<input type="password" name="password" autocomplete="current-password" required></label>
 <button class="button">保存</button></form>`);
 
-/** One line about the releases on GitHub. What a check added is said once, by admin.js; the table shows it from then on. */
-const releaseBar = r => html`<section id="releases" class="releases" data-added="${r.added.join('、')}" data-waiting="${r.waiting.join('、')}" data-failed="${r.errors.length || ''}"><div><p><strong>GitHub のリリース</strong><span>${r.at ? `${stamp(r.at)} に確認` : 'まだ確認していません'}${config.releaseMinutes > 0 && `（${config.releaseMinutes} 分ごとに自動で確認）`}</span></p>
+/** One line about GitHub. What a check brought is said once, by admin.js; the tables show it from then on. */
+const releaseBar = r => html`<section id="releases" class="releases" data-added="${r.added.join('、')}" data-texts="${r.texts.join('、')}" data-waiting="${r.waiting.join('、')}" data-failed="${r.errors.length || ''}"><div><p><strong>GitHub</strong><span>リリースと説明文: ${r.at ? `${stamp(r.at)} に確認` : 'まだ確認していません'}${config.releaseMinutes > 0 && `（${config.releaseMinutes} 分ごとに自動で確認）`}</span></p>
 <form method="post" action="/admin/releases" data-check><button class="button plain">今すぐ確認</button></form></div>
 ${r.waiting.length > 0 && html`<p class="pending">${r.waiting.join('、')} は公開されたばかりです。ファイルがそろうのを待って、5 分ほどで自動で追加します。</p>`}
-${r.errors.length > 0 && html`<div class="error" role="alert"><p>追加できなかったものがあります。次の確認でまた試します。</p><ul>${r.errors.map(e => html`<li>${e}</li>`)}</ul></div>`}</section>`;
+${r.held.length > 0 && html`<p class="pending">${r.held.join('、')} は次の版の準備中です。説明文は、その版が載ってから取り込みます。</p>`}
+${r.errors.length > 0 && html`<div class="error" role="alert"><p>取り込めなかったものがあります。次の確認でまた試します。</p><ul>${r.errors.map(e => html`<li>${e}</li>`)}</ul></div>`}</section>`;
 
-export const homePage = (c, projects, recent, releases) => page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/account">ログイン情報</a><a class="button plain" href="/admin/tokens">API の鍵</a><a class="button" href="/admin/new">作品を追加</a>
-<form method="post" action="/admin/logout"><button class="button plain">ログアウト</button></form></div></div>
+/** What a work still lacks, each with the page that mends it. */
+export function gaps(p, isImage) {
+  const at = `/admin/p/${p.slug}`, out = [], need = (missing, text, where = '') => { if (missing) out.push([text, at + where]); };
+  need(!p.icon, 'アイコンがない', '/images');
+  need(!p.images.length, '画像がない', '/images');
+  need(p.images.some(i => !i.caption_ja || !i.caption_en), '説明のない画像がある', '/images');
+  for (const [k, l] of [['ja', '日本語'], ['en', '英語']]) {
+    need(!p[`summary_${k}`], `一行の説明（${l}）がない`, '/text');
+    need(!p[`body_${k}`], `説明（${l}）がない`, '/text');
+    need([...p[`body_${k}`].matchAll(/\]\(\/media\/(\w+)\)/g)].some(m => !isImage(m[1])), `説明（${l}）に、もうない画像がある`, '/text');
+    need(p.latest && !p.latest[`changelog_${k}`], `${p.latest?.number} の変更点（${l}）がない`, p.latest ? `/v/${enc(p.latest.number)}` : '');
+  }
+  need(!p.categories.length, '分類がない', '/settings');
+  need(!p.versions.length, '版がない', '/versions');
+  for (const v of p.versions.filter(v => !v.published)) need(true, `${v.number} が下書きのまま`, `/v/${enc(v.number)}`);
+  return out;
+}
+
+/** Downloads a day as bars. The day and the number show on hover; the sums are in the text beside it. */
+function chart(days) {
+  const most = Math.max(...days.map(d => d.n)), top = Math.max(4, most), sum = days.reduce((n, d) => n + d.n, 0);
+  const short = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+  return html`<figure class="chart" role="img" aria-label="この 30 日のダウンロードは ${sum} 回。いちばん多い日は ${most} 回。"><div class="plot"><span class="peak">${top}</span>${days.map(d => html`<i data-tip="${short(d.day)}　${d.n} 回"><b style="height:${(d.n / top * 100).toFixed(1)}%"></b></i>`)}</div>
+<figcaption>${[0, 10, 20, 29].map(i => html`<span>${short(days[i].day)}</span>`)}</figcaption></figure>`;
+}
+const total = (days, n) => days.slice(-n).reduce((s, d) => s + d.n, 0);
+const figures = list => html`<dl class="figures">${list.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`;
+
+export const homePage = (c, projects, recent, releases, days, isImage) => {
+  const todo = projects.filter(p => p.published).map(p => [p, gaps(p, isImage)]).filter(([, g]) => g.length);
+  return page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/account">ログイン情報</a><a class="button plain" href="/admin/tokens">API の鍵</a>
+<form method="post" action="/admin/logout"><button class="button plain">ログアウト</button></form><a class="button" href="/admin/new">作品を追加</a></div></div>
 ${releases && releaseBar(releases)}
-<div class="scroll" id="works"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th class="n">ダウンロード 7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
-${projects.map(p => html`<tr><td><a class="named" href="/admin/p/${p.slug}">${icon(p, 24)}${p.name}</a></td><td>${p.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td>
-<td>${p.latest ? html`${p.latest.number}<small class="when">${day(p.latest.date)}</small>` : html`<small>なし</small>`}</td><td class="n">${recent(p.id, 7)}</td><td class="n">${recent(p.id, 30)}</td><td class="n">${p.downloads}</td></tr>`)}</tbody></table></div>`);
+<div class="split"><section class="panel"><h2>ダウンロード</h2>${figures([['7 日', total(days, 7)], ['30 日', total(days, 30)], ['合計', projects.reduce((n, p) => n + p.downloads, 0)]])}${chart(days)}</section>
+<section class="panel" id="todo"><h2>直すところ</h2>${todo.length ? html`<ul class="todo">${todo.map(([p, g]) => html`<li>${icon(p, 24)}<div><strong>${p.name}</strong>${g.map(([text, to]) => html`<a href="${to}">${text}</a>`)}</div></li>`)}</ul>` : html`<p>公開中の作品に、足りないものはありません。</p>`}</section></div>
+<div class="bar list-bar"><h2>作品 <span class="n">${projects.length}</span></h2><input type="search" data-find placeholder="作品を絞り込む" aria-label="作品を絞り込む"></div>
+<div class="scroll" id="works"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th>説明文</th><th class="n">7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
+${projects.map(p => html`<tr data-name="${p.name} ${p.slug}"><td><a class="named" href="/admin/p/${p.slug}">${icon(p, 24)}${p.name}</a></td><td>${p.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td>
+<td>${p.latest ? html`${p.latest.number}<small class="when">${day(p.latest.date)}</small>` : html`<small>なし</small>`}</td><td>${fromGithub(p) ? 'GitHub から' : 'ここで書く'}</td><td class="n">${recent(p.id, 7)}</td><td class="n">${recent(p.id, 30)}</td><td class="n">${p.downloads}</td></tr>`)}</tbody></table></div>`);
+};
 
-const editor = (name, label, value, rows) => html`<label class="edit">${label}<textarea name="${name}" rows="${rows}" data-preview>${value}</textarea></label>`;
+const editor = (name, label, value, rows, locked) => html`<label class="edit">${label}<textarea name="${name}" rows="${rows}" data-preview${on(locked, 'readonly')}>${value}</textarea></label>`;
+const mine = p => p.source_url.toLowerCase().startsWith(`https://github.com/${config.github.toLowerCase()}/`);
+const fromGithub = p => !!p.sync && mine(p);
 
-export function projectForm(c, p) {
-  const v = p ?? { slug: '', name: '', type: 'plugin', categories: [], license: 'MIT', source_url: '', published: 0 };
-  return page(c, p ? p.name : '作品を追加', html`<p class="crumb"><a href="/admin">管理</a></p>
-<div class="bar"><h1>${p ? p.name : '作品を追加'}</h1>${p && html`<div><a class="button plain" href="/p/${p.slug}">ページを見る</a></div>`}</div>
-${p && html`<section class="panel"><h2>バージョン</h2>
-<div class="drop" data-drop="version" data-slug="${p.slug}"><strong>新しい版の jar をここに置く</strong><span>番号と対応サーバーを jar から読み取り、下書きを作ります。</span><button type="button" class="button plain">ファイルを選ぶ</button><input type="file" accept=".jar,.zip,.mrpack" multiple hidden></div>
-${p.versions.length > 0 && html`<div class="scroll"><table class="grid"><thead><tr><th>番号</th><th>状態</th><th>種類</th><th>対応</th><th>日付</th><th class="n">ファイル</th></tr></thead><tbody>${p.versions.map(x => html`<tr><td><a href="/admin/p/${p.slug}/v/${enc(x.number)}">${x.number}</a></td>
-<td>${x.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td><td>${CHANNELS[x.channel][0]}</td><td>${formatRange(x.files.flatMap(f => f.games)) || '-'}</td><td>${day(x.date)}</td><td class="n">${x.files.length}</td></tr>`)}</tbody></table></div>`}</section>
-<section class="panel"><h2>アイコンと画像</h2><div class="media"><div>${icon(p, 72)}<button type="button" class="button plain" data-pick="icon" data-slug="${p.slug}">アイコンを変える</button></div>
-<button type="button" class="button plain" data-pick="image" data-slug="${p.slug}">画像を追加</button></div>
-${p.images.map(i => html`<form class="picture" method="post" action="/admin/p/${p.slug}/image"><img src="/media/${i.sha}" alt=""><input type="hidden" name="id" value="${i.id}">
-<label>説明（日本語）<input name="caption_ja" value="${i.caption_ja}"></label><label>説明（英語）<input name="caption_en" value="${i.caption_en}"></label>
-<button class="button plain">保存</button><button class="button plain danger" name="delete" value="1" data-confirm="この画像を消しますか？">消す</button></form>`)}</section>`}
-<form class="panel form" method="post"><h2>作品の情報</h2>
-<div class="two"><label>名前<input name="name" value="${v.name}" required maxlength="80"></label>
+/** A work's pages: the name, then tabs. */
+const work = (c, p, tab, body) => page(c, p.name, html`<p class="crumb"><a href="/admin">管理</a></p>
+<div class="bar work">${icon(p, 40)}<h1>${p.name}${!p.published && html`<span class="badge draft">下書き</span>`}</h1><div><a class="button plain" href="/p/${p.slug}">ページを見る</a></div></div>
+<nav class="tabs">${[['', '概要'], ['text', '説明'], ['images', '画像', p.images.length], ['versions', '版', p.versions.length], ['settings', '設定']].map(([id, label, n]) => html`<a href="/admin/p/${p.slug}${id && `/${id}`}"${on(id === tab, 'aria-current=page')}>${label}${n > 0 && html`<span class="n">${n}</span>`}</a>`)}</nav>${body}`);
+
+export function overviewPage(c, p, days, isImage) {
+  const todo = gaps(p, isImage), names = [...new Set(p.versions.flatMap(v => v.files.flatMap(f => f.games)))];
+  return work(c, p, '', html`<div class="split"><section class="panel"><h2>ダウンロード</h2>${figures([['7 日', total(days, 7)], ['30 日', total(days, 30)], ['合計', p.downloads]])}${chart(days)}</section>
+<section class="panel"><h2>直すところ</h2>${todo.length ? html`<ul class="todo plain">${todo.map(([text, to]) => html`<li><a href="${to}">${text}</a></li>`)}</ul>` : html`<p>足りないものはありません。</p>`}</section></div>
+<section class="panel"><h2>今の状態</h2><dl class="state"><dt>公開</dt><dd><span>${p.published ? '公開中' : '下書き。自分にだけ見えています'}</span><form method="post" action="/admin/p/${p.slug}/publish"><input type="hidden" name="on" value="${p.published ? 0 : 1}"><button class="button plain">${p.published ? '下書きに戻す' : '公開する'}</button></form></dd>
+<dt>最新版</dt><dd>${p.latest ? html`<a href="/admin/p/${p.slug}/v/${enc(p.latest.number)}">${p.latest.number}</a><small>${day(p.latest.date)}</small>` : 'なし'}</dd>
+<dt>対応</dt><dd>${names.length ? `Minecraft ${formatRange(names)}、${p.loaders.map(l => LOADERS[l]).join('、')}` : '-'}</dd>
+<dt>説明文</dt><dd>${fromGithub(p) ? 'GitHub から自動で取り込む' : 'この画面で書く'}</dd>
+<dt>GitHub</dt><dd>${p.source_url ? html`<a href="${p.source_url}">${p.source_url.replace('https://github.com/', '')}</a>` : 'なし'}</dd></dl></section>`);
+}
+
+export function textPage(c, p) {
+  const auto = fromGithub(p), lang = (k, l) => html`<div class="write" data-lang="${k}"><h2>${l}</h2><label>一行の説明<input name="summary_${k}" value="${p[`summary_${k}`]}" maxlength="300"${on(auto, 'readonly')}></label>
+<div class="pair"><label>説明（Markdown）<textarea name="body_${k}" rows="24" data-live-preview${on(auto, 'readonly')}>${p[`body_${k}`]}</textarea></label><div><span class="label">見え方</span><div class="md preview" tabindex="0">${raw(markdown(p[`body_${k}`]))}</div></div></div></div>`;
+  return work(c, p, 'text', html`${mine(p) && html`<form class="source" method="post" action="/admin/p/${p.slug}/sync"><input type="hidden" name="on" value="${auto ? 0 : 1}"><p>${auto
+    ? html`GitHub の <code>docs/description</code> と README から自動で取り込んでいます。直すときは GitHub のファイルを直してください。` : html`ここで書いた説明を使っています。GitHub から取り込むと、ここの説明は置き換わります。`}</p><button class="button plain">${auto ? 'ここで書くように変える' : 'GitHub から取り込む'}</button></form>`}
+<form class="texts" method="post" data-guard><div class="tools"><div class="seg" hidden><button type="button" data-show="ja">日本語</button><button type="button" data-show="en">英語</button></div>${!auto && p.images.length > 0 && html`<details class="insert" hidden><summary class="button plain">画像を入れる</summary><div>${p.images.map(i => html`<button type="button" data-insert="${i.sha}" data-ja="${i.caption_ja}" data-en="${i.caption_en}"><img src="/media/${i.small}" alt="${i.caption_ja}" loading="lazy"></button>`)}</div></details>`}</div>
+${lang('ja', '日本語')}${lang('en', '英語')}${!auto && saveBar}</form>`);
+}
+const saveBar = html`<div class="save"><span></span><button class="button">保存</button></div>`;
+
+export const imagesPage = (c, p) => work(c, p, 'images', html`<section class="panel"><h2>アイコン</h2><div class="media">${icon(p, 72)}<button type="button" class="button plain" data-pick="icon" data-slug="${p.slug}">アイコンを変える</button></div></section>
+<section class="panel"><h2>画像</h2><div class="drop" data-drop="image" data-slug="${p.slug}"><strong>画像をここに置く</strong><span>先頭の画像が、一覧と作品のページの一番上に出ます。</span><button type="button" class="button plain">ファイルを選ぶ</button><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></div>
+${p.images[0] && html`<form class="focus" method="post" action="/admin/p/${p.slug}/image" data-guard><input type="hidden" name="id" value="${p.images[0].id}"><span class="cover">${cover(p.images[0])}</span>
+<div><h3>一覧に出す部分</h3>${[['zoom', '拡大', 100, 400], ['x', '横の位置', 0, 100], ['y', '縦の位置', 0, 100]].map(([name, label, min, max], n) => html`<label>${label}<input type="range" name="${name}" min="${min}" max="${max}" value="${(p.images[0].focus || '50 50 100').split(' ')[[2, 0, 1][n]]}"></label>`)}</div>${saveBar}</form>`}
+${p.images.map((i, n) => html`<form class="picture" method="post" action="/admin/p/${p.slug}/image"><a href="/media/${i.sha}" target="_blank"><img src="/media/${i.small}" alt="" loading="lazy"></a><input type="hidden" name="id" value="${i.id}">
+<div><label>説明（日本語）<input name="caption_ja" value="${i.caption_ja}" maxlength="200"></label><label>説明（英語）<input name="caption_en" value="${i.caption_en}" maxlength="200"></label></div>
+<div class="acts"><button class="button plain">保存</button><button class="button plain" name="move" value="-1" aria-label="前へ" title="前へ"${on(n === 0, 'disabled')}>↑</button><button class="button plain" name="move" value="1" aria-label="後ろへ" title="後ろへ"${on(n === p.images.length - 1, 'disabled')}>↓</button><button class="button plain" name="move" value="0"${on(n === 0, 'disabled')}>先頭へ</button><button class="button plain danger" name="delete" value="1" data-confirm="この画像を消しますか？">消す</button></div></form>`)}</section>`);
+
+export const versionsPage = (c, p) => work(c, p, 'versions', html`<div class="drop" data-drop="version" data-slug="${p.slug}"><strong>新しい版の jar をここに置く</strong><span>番号と対応サーバーを jar から読み取り、下書きを作ります。</span><button type="button" class="button plain">ファイルを選ぶ</button><input type="file" accept=".jar,.zip,.mrpack" multiple hidden></div>
+${p.versions.length > 0 && html`<div class="scroll"><table class="grid"><thead><tr><th>番号</th><th>状態</th><th>種類</th><th>対応</th><th>日付</th><th class="n">ファイル</th><th class="n">ダウンロード</th></tr></thead><tbody>${p.versions.map(x => html`<tr><td><a class="named" href="/admin/p/${p.slug}/v/${enc(x.number)}">${x.number}</a></td>
+<td>${x.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td><td>${CHANNELS[x.channel][0]}</td><td>${formatRange(x.files.flatMap(f => f.games)) || '-'}</td><td>${day(x.date)}</td><td class="n">${x.files.length}</td><td class="n">${x.files.reduce((n, f) => n + f.downloads, 0)}</td></tr>`)}</tbody></table></div>`}`);
+
+const settingsForm = v => html`<div class="two"><label>名前<input name="name" value="${v.name}" required maxlength="80"></label>
 <label>アドレスの名前（/p/ のあと）<input name="slug" value="${v.slug}" required pattern="[a-z0-9][a-z0-9\\-]+" maxlength="49"></label>
 <label>種類<select name="type">${Object.entries(TYPES).map(([k, l]) => html`<option value="${k}"${on(k === v.type, 'selected')}>${l[0]}</option>`)}</select></label>
 <label>ライセンス<input name="license" value="${v.license}"></label>
 <label>ソースコードの URL<input type="url" name="source_url" value="${v.source_url}"></label></div>
-<fieldset><legend>分類</legend>${Object.entries(CATEGORIES).map(([k, l]) => html`<label class="check"><input type="checkbox" name="categories" value="${k}"${on(v.categories.includes(k), 'checked')}>${l[0]}</label>`)}</fieldset>
-<div class="two"><label>一行の説明（日本語）<input name="summary_ja" value="${v.summary_ja}" maxlength="300"></label><label>一行の説明（英語）<input name="summary_en" value="${v.summary_en}" maxlength="300"></label>
-${editor('body_ja', '説明（日本語、Markdown）', v.body_ja, 18)}${editor('body_en', '説明（英語、Markdown）', v.body_en, 18)}</div>
-<label class="check"><input type="checkbox" name="published" value="1"${on(v.published, 'checked')}>公開する</label>
-<div class="actions"><button class="button">保存</button></div></form>
-${p && html`<form class="panel" method="post" action="/admin/p/${p.slug}/delete"><h2>作品を消す</h2><p>ファイルとダウンロード数もすべて消え、元に戻せません。隠すだけなら「公開する」を外してください。</p><button class="button plain danger" data-confirm="${p.name} を完全に消しますか？ 元に戻せません。">作品を消す</button></form>`}`);
-}
+<fieldset><legend>分類</legend>${Object.entries(CATEGORIES).map(([k, l]) => html`<label class="check"><input type="checkbox" name="categories" value="${k}"${on(v.categories.includes(k), 'checked')}>${l[0]}</label>`)}</fieldset>`;
+
+export const settingsPage = (c, p) => work(c, p, 'settings', html`<form class="panel form" method="post" data-guard>${settingsForm(p)}${saveBar}</form>
+<form class="panel" method="post" action="/admin/p/${p.slug}/delete"><h2>作品を消す</h2><p>ファイルとダウンロード数もすべて消え、元に戻せません。隠すだけなら、概要の「下書きに戻す」を使ってください。</p><button class="button plain danger" data-confirm="${p.name} を完全に消しますか？ 元に戻せません。">作品を消す</button></form>`);
+
+export const newPage = c => page(c, '作品を追加', html`<p class="crumb"><a href="/admin">管理</a></p><h1>作品を追加</h1><p class="lead-in">下書きとして追加します。ソースコードに ${config.github} の GitHub リポジトリを入れると、版と説明文と画像を自動で取り込みます。</p>
+<form class="panel form" method="post">${settingsForm({ slug: '', name: '', type: 'plugin', categories: [], license: 'MIT', source_url: '' })}<div class="actions"><button class="button">追加</button></div></form>`);
 
 export function versionForm(c, p, v, games) {
   const range = f => formatRange(f.games, games);
-  return page(c, `${p.name} ${v.number}`, html`<p class="crumb"><a href="/admin">管理</a> / <a href="/admin/p/${p.slug}">${p.name}</a></p>
+  return page(c, `${p.name} ${v.number}`, html`<p class="crumb"><a href="/admin">管理</a> / <a href="/admin/p/${p.slug}/versions">${p.name}</a></p>
 <div class="bar"><h1>${p.name} ${v.number} ${!v.published && html`<span class="badge draft">下書き</span>`}</h1></div>
 <section class="panel"><h2>ファイル</h2>${v.files.map(f => html`<form class="file" method="post" action="/admin/p/${p.slug}/v/${enc(v.number)}/file"><input type="hidden" name="id" value="${f.id}">
 <div><strong>${f.name}</strong> <small>${size(f.size)}・${f.downloads} 回</small></div>
@@ -75,11 +137,11 @@ export function versionForm(c, p, v, games) {
 <label>対応する Minecraft（例: 1.21.8-26.3, 1.20.6）<input name="games" value="${range(f)}" required></label>
 <div class="actions"><button class="button plain">保存</button><button class="button plain danger" name="delete" value="1" formnovalidate data-confirm="${f.name} を消しますか？">消す</button></div></form>`)}
 <div class="drop" data-drop="file" data-slug="${p.slug}" data-number="${v.number}"><strong>この版にファイルを追加</strong><button type="button" class="button plain">ファイルを選ぶ</button><input type="file" accept=".jar,.zip,.mrpack" multiple hidden></div></section>
-<form class="panel form" method="post"><h2>この版の情報</h2>
+<form class="panel form" method="post" data-guard><h2>この版の情報</h2>
 <label class="short">種類<select name="channel">${Object.entries(CHANNELS).map(([k, l]) => html`<option value="${k}"${on(k === v.channel, 'selected')}>${l[0]}</option>`)}</select></label>
 <div class="two">${editor('changelog_ja', '変わったこと（日本語）', v.changelog_ja, 10)}${editor('changelog_en', '変わったこと（英語）', v.changelog_en, 10)}</div>
 <label class="check"><input type="checkbox" name="published" value="1"${on(v.published, 'checked')}>公開する</label>
-<div class="actions"><button class="button">保存</button></div></form>
+${saveBar}</form>
 <form class="panel" method="post" action="/admin/p/${p.slug}/v/${enc(v.number)}/delete"><h2>この版を消す</h2><button class="button plain danger" data-confirm="${v.number} を完全に消しますか？ 元に戻せません。">この版を消す</button></form>`);
 }
 

@@ -252,3 +252,63 @@ test('A new GitHub release is added once, and never comes back after it is delet
   assert.deepEqual(watcher.status.added, [], 'only what the latest check added');
   assert.equal(store.project('watched', { drafts: true }).versions.length, 1);
 });
+
+test('Texts and pictures come from the repository, and wait while a version is being made', async () => {
+  store.saveProject(null, { slug: 'texts', name: 'Texts', type: 'plugin', published: true, source_url: 'https://github.com/AxAce67/Texts', summary_ja: '前の説明', body_ja: '前の本文' });
+  const v = store.saveVersion(store.project('texts'), '1.0.0', {});
+  store.addFile(v, { name: 'Texts-1.0.0.jar', size: 1, hash: '1'.repeat(64), loaders: ['paper'], games: ['26.3'] });
+  store.saveVersion(store.project('texts'), '1.0.0', { published: true });
+  const png = n => { const b = Buffer.alloc(40, n); b.writeUInt32BE(0x89504e47); b.writeUInt32BE(1920, 16); b.writeUInt32BE(1080, 20); return b; };
+  const files = {
+    'CHANGELOG.md': '# Changelog\n\n## Unreleased\n\n- a\n\n## 1.0.0\n', 'README.ja.md': '# Texts\n\n文章を出す（Minecraft プラグイン、Paper / Purpur）\n', 'README.md': '# Texts\n\nShows texts (Minecraft plugin, Paper / Purpur)\n',
+    'docs/description/ja.md': '本文\n\n![絵](../images/a.png)', 'docs/description/en.md': 'Text\n\n![Picture](../images/a.png) ![no](../../../etc/x.png)', 'docs/images/a.png': png(1),
+  };
+  const get = async url => {
+    if (url.includes('api.github.com')) return Response.json([]);
+    const [, repo, file] = /com\/AxAce67\/(\w+)\/HEAD\/(.+)$/.exec(url) ?? [];
+    return repo === 'Texts' && files[file] ? new Response(files[file]) : new Response('', { status: 404 });
+  };
+  const watcher = releaseWatcher(store, { get }), now = () => store.project('texts');
+  await watcher.check();
+  assert.deepEqual([watcher.status.held, now().body_ja], [['Texts'], '前の本文']);
+  files['CHANGELOG.md'] = '## 1.0.0\n';
+  await watcher.check();
+  assert.deepEqual([watcher.status.errors, watcher.status.texts], [[], ['Texts']]);
+  const [i] = now().images;
+  assert.deepEqual([now().summary_ja, now().summary_en, i.caption_ja, i.caption_en, i.size], ['文章を出す', 'Shows texts', '絵', 'Picture', [1920, 1080]]);
+  assert.equal(now().body_ja, `本文\n\n![絵](/media/${i.sha})`);
+  await watcher.check();
+  assert.deepEqual([watcher.status.texts, now().images.length], [[], 1], 'nothing changed');
+  files['docs/images/a.png'] = png(2);
+  await watcher.check();
+  assert.ok(now().images.length === 1 && now().images[0].sha !== i.sha, 'a new drawing takes the place of the old one');
+  store.saveProject('texts', { ...now(), body_ja: '手で書いた', sync: false });
+  await watcher.check();
+  assert.equal(now().body_ja, '手で書いた');
+});
+
+test('Every tab of the admin page works, and pictures keep the order they are given', async () => {
+  const h = { cookie: `shelf=${store.newSession()}`, origin: base }, at = '/admin/p/texts', post = (where, fields) => call('POST', at + where, new URLSearchParams(fields), h);
+  for (const t of ['', '/text', '/images', '/versions', '/settings', '/v/1.0.0']) assert.equal((await call('GET', at + t, undefined, h)).status, 200, t);
+  assert.equal((await call('GET', '/admin/new', undefined, h)).status, 200);
+  const p = () => store.project('texts', { drafts: true });
+  await post('/text', { summary_ja: '短い', summary_en: 'Short', body_ja: 'あ', body_en: 'a' });
+  await post('/settings', { name: 'Texts 2', slug: 'texts', type: 'mod', license: 'MIT', source_url: '', categories: 'chat' });
+  assert.deepEqual([p().name, p().type, p().body_ja, p().published, p().sync], ['Texts 2', 'mod', 'あ', 1, 0], 'one tab leaves the others alone');
+  await post('/publish', { on: 0 });
+  assert.equal(p().published, 0);
+  await post('/publish', { on: 1 });
+  store.addImage(p().id, 'a'.repeat(64)); store.addImage(p().id, 'b'.repeat(64));
+  const ids = p().images.map(i => i.id);
+  await post('/image', { id: ids[2], move: 0 });
+  await post('/image', { id: ids[1], move: -1 });
+  assert.deepEqual(p().images.map(i => i.id), [ids[2], ids[1], ids[0]]);
+  assert.match(await (await call('GET', '/p/texts')).text(), /<dt>ローダー</);
+});
+
+test('The part of a picture shown in the list can be chosen', async () => {
+  const h = { cookie: `shelf=${store.newSession()}`, origin: base }, p = () => store.project('texts'), set = f => call('POST', '/admin/p/texts/image', new URLSearchParams({ id: p().images[0].id, ...f }), h);
+  assert.equal((await set({ x: 20, y: 80, zoom: 200 })).status, 303);
+  assert.match(await (await call('GET', '/?q=texts')).text(), /object-position:20% 80%;transform-origin:20% 80%;transform:scale\(2\)/);
+  for (const bad of [{ x: 20, y: 80, zoom: 900 }, { x: '1%;color:red', y: 1, zoom: 100 }]) assert.equal((await set(bad)).status, 400);
+});

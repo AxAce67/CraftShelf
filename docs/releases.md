@@ -10,6 +10,16 @@ CraftShelf looks at GitHub every 30 minutes (`RELEASE_CHECK_MINUTES`, `0` turns 
 - A prerelease becomes a beta. A version deleted on the site does not come back.
 - "GitHub のリリース" in the admin pages shows the last check and any problem, and can check at once.
 
+## Descriptions and pictures
+
+The same check also takes the texts from the `main` branch, if the repository has `docs/description/ja.md` or `en.md`.
+
+- The descriptions are `docs/description/ja.md` and `en.md`.
+- The one-line descriptions come from `README.ja.md` and `README.md`: the line that ends like "(Minecraft plugin, Paper / Purpur)".
+- Pictures from the repository in a description (such as `../images/menu.png`) are added to the work's pictures. When the file at that place changes, the picture on the site changes too.
+- While the newest version in `CHANGELOG.md` is not on the site yet (`Unreleased`, for example), the texts wait, so nothing is described before it can be downloaded.
+- On the admin page of a work, under "説明", this can be turned off to write the texts there.
+
 ## Send from GitHub Actions instead
 
 For repositories of another account, or to publish without the wait.

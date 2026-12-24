@@ -51,6 +51,11 @@ export function context({ lang, admin, url, theme = '', card = () => null, works
     text: (o, key) => (lang === 'en' ? o[`${key}_en`] || o[`${key}_ja`] : o[`${key}_ja`] || o[`${key}_en`]) || '',
   };
 }
+/** The part of a picture that the list shows. */
+export const cover = i => {
+  const [x, y, zoom] = (i.focus || '50 50 100').split(' ').map(Number);
+  return html`<img src="/media/${i.small}" alt="" loading="lazy" style="object-position:${x}% ${y}%;transform-origin:${x}% ${y}%;transform:scale(${zoom / 100})">`;
+};
 /** "3 日前" for recent dates, the date itself after a month. The exact date is always in the tooltip. */
 function ago(c, iso) {
   const days = Math.floor((local(new Date().toISOString()).setUTCHours(0, 0, 0, 0) - local(iso).setUTCHours(0, 0, 0, 0)) / 864e5);
@@ -61,6 +66,8 @@ function ago(c, iso) {
 export const icon = (p, px) => html`<span class="icon" style="--s:${px}px" aria-hidden="true">${p.icon ? html`<img src="/media/${p.icon}" alt="">` : p.name[0]}</span>`;
 const channel = (c, v) => v.channel === 'release' ? '' : html`<span class="badge">${c.of(CHANNELS[v.channel])}</span>`;
 const draft = c => html`<span class="badge draft">${c.t('下書き', 'Draft')}</span>`;
+/** What a file runs on: a server, or for a mod in the game itself its loader. */
+const runs = (c, p) => p.type === 'mod' ? c.t('ローダー', 'Loader') : c.t('サーバー', 'Servers');
 const names = list => list.map(l => LOADERS[l]).join(', ');
 
 export function layout(c, { title, share = title, description, body, nav = '', hidden = {}, image = '', wide = false, data = null, feeds = [] }) {
@@ -97,7 +104,7 @@ function footer(c) {
   const column = (title, links) => links.length > 0 && html`<section><h2>${title}</h2><ul>${links.map(([href, label]) => html`<li><a href="${href}">${label}</a></li>`)}</ul></section>`;
   return html`<footer><div class="wrap"><nav aria-label="${c.t('フッター', 'Footer')}">
 ${column(c.t('プラグイン', 'Plugins'), works.slice(0, 6).map(p => [`${c.base}/p/${p.slug}`, p.name]))}
-${column(c.t('サーバー', 'Servers'), servers.map(k => [`${home}?on=${k}`, LOADERS[k]]))}
+${column(c.t('動かす環境', 'Runs on'), servers.map(k => [`${home}?on=${k}`, LOADERS[k]]))}
 ${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS'], [`${c.base}/about`, c.t('このサイトについて', 'About')], [`${c.base}/about#privacy`, c.t('プライバシー', 'Privacy')]])}
 ${column(c.t('リンク', 'Links'), [[config.home, new URL(config.home).host], [`https://github.com/${config.github}`, 'GitHub']])}
 </nav><div class="legal"><a href="${config.home}">© ${config.author}</a><small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div>
@@ -137,13 +144,13 @@ export function listPage(c, projects, games) {
     const direct = hit.v.files.length === 1, to = new URLSearchParams(Object.entries({ mc: f.mc, on: f.on }).filter(([, v]) => v)).toString();
     return html`<a class="button plain get" href="${direct ? fileUrl(p, hit.v, hit.f) : `${c.base}/p/${p.slug}${to && `?${to}`}#download`}" aria-label="${c.t(`${p.name} をダウンロード`, `Download ${p.name}`)}">${glyph('download')}${c.t('ダウンロード', 'Download')}</a>`;
   };
-  const row = p => html`<li>${icon(p, 64)}<div class="what"><h3><a href="${c.base}/p/${p.slug}">${p.name}</a>${p.latest && channel(c, p.latest)}${!p.published && draft(c)}</h3>
+  const row = p => html`<li><span class="cover${p.images[0] ? '' : ' none'}">${p.images[0] ? cover(p.images[0]) : icon(p, 48)}</span><div class="what"><h3>${p.images[0] && icon(p, 26)}<a href="${c.base}/p/${p.slug}">${p.name}</a>${p.latest && channel(c, p.latest)}${!p.published && draft(c)}</h3>
 <p>${c.text(p, 'summary')}</p>
 <p class="tags">${p.categories.map(k => CATEGORIES[k] && html`<span>${c.of(CATEGORIES[k])}</span>`)}${p.downloads > 0 && html`<small title="${c.t('ダウンロード数', 'Downloads')}">${glyph('download')}${num(p.downloads)}</small>`}</p></div>
-${p.latest && html`<ul class="facts"><li title="${c.t('対応する Minecraft', 'Minecraft versions')}">${glyph('cube')}${formatRange(p.games, games)}</li><li title="${c.t('対応サーバー', 'Servers')}: ${names(p.loaders)}">${glyph('server')}${p.loaders.length > 3 ? html`${names(p.loaders.slice(0, 2))}<span class="n">+${p.loaders.length - 2}</span>` : names(p.loaders)}</li><li title="${c.t('更新', 'Updated')}">${glyph('clock')}${ago(c, p.latest.date)}<span class="n">v${p.latest.number}</span></li></ul>`}${get(p)}</li>`;
+${p.latest && html`<ul class="facts"><li title="${c.t('対応する Minecraft', 'Minecraft versions')}">${glyph('cube')}${formatRange(p.games, games)}</li><li title="${runs(c, p)}: ${names(p.loaders)}">${glyph('server')}${p.loaders.length > 3 ? html`${names(p.loaders.slice(0, 2))}<span class="n">+${p.loaders.length - 2}</span>` : names(p.loaders)}</li><li title="${c.t('更新', 'Updated')}">${glyph('clock')}${ago(c, p.latest.date)}<span class="n">v${p.latest.number}</span></li></ul>`}${get(p)}</li>`;
 
   const body = html`<div id="browse" class="browse"><aside id="facets">
-${facet('cat', c.t('カテゴリ', 'Category'), pairs(CATEGORIES))}${facet('on', c.t('サーバー', 'Server'), LOADERS)}${new Set(projects.map(p => p.type)).size > 1 && facet('type', c.t('種類', 'Kind'), pairs(TYPES))}
+${facet('cat', c.t('カテゴリ', 'Category'), pairs(CATEGORIES))}${facet('on', c.t('動かす環境', 'Runs on'), LOADERS)}${new Set(projects.map(p => p.type)).size > 1 && facet('type', c.t('種類', 'Kind'), pairs(TYPES))}
 <section><h2><label for="mc">Minecraft</label></h2><select id="mc" data-param="mc"><option value="">${c.t('すべてのバージョン', 'Any version')}</option>${games.filter(v => used.has(v)).reverse().map(v => html`<option${v === f.mc ? raw(' selected') : ''}>${v}</option>`)}</select></section></aside>
 <div class="results"><div class="bar"><h1>${c.t('プラグイン', 'Plugins')} <span class="n">${found.length}</span></h1><div>
 <button type="button" class="button plain more" data-toggle="facets" aria-expanded="false">${glyph('filter')}${c.t('絞り込み', 'Filter')}</button>
@@ -171,10 +178,10 @@ function downloadDialog(c, p) {
   return html`<dialog id="get" aria-labelledby="get-title"><div class="dialog-head"><h2 id="get-title" tabindex="-1" autofocus>${c.t(`${p.name} をダウンロード`, `Download ${p.name}`)}</h2><button type="button" class="x" data-close aria-label="${c.t('閉じる', 'Close')}">${glyph('close')}</button></div>
 <div id="download"><form data-pick action="${c.base}/p/${p.slug}">
 <label>${c.t('Minecraft のバージョン', 'Minecraft version')}<select name="mc">${[...p.games].reverse().map(v => html`<option${v === mc ? raw(' selected') : ''}>${v}</option>`)}</select></label>
-<label>${c.t('サーバーの種類', 'Server type')}<select name="on">${p.loaders.map(l => html`<option value="${l}"${l === on ? raw(' selected') : ''}>${LOADERS[l]}</option>`)}</select></label></form>
+<label>${p.type === 'mod' ? runs(c, p) : c.t('サーバーの種類', 'Server type')}<select name="on">${p.loaders.map(l => html`<option value="${l}"${l === on ? raw(' selected') : ''}>${LOADERS[l]}</option>`)}</select></label></form>
 ${hit ? html`<div class="file">${glyph('file')}<div><strong>${hit.f.name}</strong><small>v${hit.v.number}・${c.of(CHANNELS[hit.v.channel])}・${size(hit.f.size)}</small></div></div>
 <a class="button" href="${fileUrl(p, hit.v, hit.f)}">${glyph('download')}${c.t('ダウンロード', 'Download')}</a>
-${folder && html`<p class="hint">${raw(c.t(`サーバーの <code>${folder}</code> フォルダに入れて、再起動してください。`, `Put it in your server's <code>${folder}</code> folder and restart.`))}</p>`}
+${folder && html`<p class="hint">${raw(p.type === 'mod' ? c.t('Minecraft の <code>mods</code> フォルダに入れて、ゲームを起動し直してください。', 'Put it in the <code>mods</code> folder of your Minecraft and start the game again.') : c.t(`サーバーの <code>${folder}</code> フォルダに入れて、再起動してください。`, `Put it in your server's <code>${folder}</code> folder and restart.`))}</p>`}
 <details><summary>SHA-256</summary><code class="hash">${hit.f.sha256}</code></details>`
     : html`<p class="hint">${c.t('この組み合わせに対応したファイルはありません。別のバージョンかサーバーを選んでください。', 'No file supports this combination. Choose another version or server.')}</p>`}</div></dialog>`;
 }
@@ -204,12 +211,16 @@ export function projectPage(c, p, games, tab, only = null) {
   const release = v => html`<article class="release"><header><h2><a href="${at}/v/${enc(v.number)}">v${v.number}</a></h2>${channel(c, v)}${!v.published && draft(c)}<p>${ago(c, v.date)}</p></header>
 <div>${c.text(v, 'changelog') && html`<div class="md">${raw(markdown(c.text(v, 'changelog')))}</div>`}
 ${v.files.length > 3 && !only ? html`<details class="assets"><summary>${c.t(`ファイル ${v.files.length} 個`, `${v.files.length} files`)}</summary>${files(v)}</details>` : files(v)}</div></article>`;
-  const shown = only ? [only] : p.versions;
+  const shown = only ? [only] : p.versions, near = tab === 'about' ? related(p, c.works()) : [];
+  const latest = p.latest && c.text(p.latest, 'changelog'), some = latest ? points(latest, 5) : [], rest = latest ? count(latest) - some.length : 0;
+  const news = some.length > 0 && html`<section class="after" id="changes"><h2>${c.t(`v${p.latest.number} で変わったこと`, `New in v${p.latest.number}`)}<small>${ago(c, p.latest.date)}</small></h2>
+<div class="md">${raw(markdown(some.map(l => `- ${l}`).join('\n')))}</div><a class="rest" href="${at}/v/${enc(p.latest.number)}">${rest > 0 ? c.t(`ほか ${rest} 件の変更`, `${rest} more changes`) : c.t('この版を見る', 'See this version')}</a></section>`;
   // A picture that opens in the viewer (site.js); without scripts, the picture itself. "more" counts those not shown.
-  const shot = (i, kind, more = 0) => html`<a class="shot ${kind}" data-view href="/media/${i.sha}"${kind === 'rest' ? raw(' hidden') : ''}><img src="/media/${i.sha}" alt="${c.text(i, 'caption') || c.t(`${p.name} の画像`, `Picture of ${p.name}`)}" data-caption="${c.text(i, 'caption')}"${kind === 'lead' ? '' : raw(' loading="lazy"')}>${more > 0 && html`<span class="more-shots">+${more}</span>`}</a>`;
+  // Never cut: the frame takes the picture's own shape when it is large, and small ones that would lose much are shown whole.
+  const shot = (i, kind, more = 0) => html`<a class="shot ${kind}${i.size && Math.abs(Math.log(i.size[0] / i.size[1] / 1.6)) > 0.25 ? ' whole' : ''}" data-view href="/media/${i.sha}"${kind === 'rest' ? raw(' hidden') : ''}${kind === 'lead' && i.size && raw(` style="aspect-ratio:${i.size[0]}/${i.size[1]}"`)}><img src="/media/${kind === 'lead' ? i.sha : i.small}" alt="${c.text(i, 'caption') || c.t(`${p.name} の画像`, `Picture of ${p.name}`)}" data-caption="${c.text(i, 'caption')}"${kind === 'lead' ? '' : raw(' loading="lazy"')}>${more > 0 && html`<span class="more-shots">+${more}</span>`}</a>`;
   const main = tab === 'versions' ? html`${only && html`<p class="crumb"><a href="${at}/versions">${c.t('すべてのバージョン', 'All versions')}</a> / v${only.number}</p>`}${shown.length ? shown.map(release) : html`<p class="empty">${c.t('まだ公開されていません。', 'Nothing has been released yet.')}</p>`}`
     : tab === 'images' ? html`<div class="pictures">${p.images.map(i => html`<figure>${shot(i, '')}${c.text(i, 'caption') && html`<figcaption>${c.text(i, 'caption')}</figcaption>`}</figure>`)}</div>`
-      : html`${p.images[0] && html`<div class="shots">${shot(p.images[0], 'lead')}${p.images.length > 1 && html`<div class="strip">${p.images.slice(1).map((i, n) => shot(i, n < 4 ? '' : 'rest', n === 3 ? p.images.length - 5 : 0))}</div>`}</div>`}<div class="md">${about ? raw(about) : html`<p class="empty">${c.t('説明はまだありません。', 'No description yet.')}</p>`}</div>`;
+      : html`${p.images[0] && html`<div class="shots">${shot(p.images[0], 'lead')}${c.text(p.images[0], 'caption') && html`<p class="under">${c.text(p.images[0], 'caption')}</p>`}${p.images.length > 1 && html`<div class="strip">${p.images.slice(1).map((i, n) => shot(i, n < 4 ? '' : 'rest', n === 3 ? p.images.length - 5 : 0))}</div>`}</div>`}<div class="md">${about ? raw(about) : html`<p class="empty">${c.t('説明はまだありません。', 'No description yet.')}</p>`}</div>${news}${near.length > 0 && html`<section class="after" id="related"><h2>${c.t('関連する作品', 'Related')}</h2><ul class="near">${near.map(o => html`<li>${icon(o, 44)}<div><a href="${c.base}/p/${o.slug}">${o.name}</a><p>${c.text(o, 'summary')}</p></div></li>`)}</ul></section>`}`;
 
   const body = html`${!p.published && html`<p class="notice">下書きです。自分にだけ見えています。</p>`}
 <div class="head">${icon(p, 80)}<div class="title"><h1>${p.name}</h1><p>${c.text(p, 'summary')}</p>
@@ -217,10 +228,10 @@ ${p.latest && html`<p class="meta"><span>${glyph('file')}v${p.latest.number}${ch
 <div class="do">${c.admin && html`<a class="button plain" href="/admin/p/${p.slug}">編集</a>`}${p.latest && html`<a class="button big" href="${at}/versions" data-open="get">${glyph('download')}${c.t('ダウンロード', 'Download')}</a>`}</div></div>
 <nav class="tabs">${link('about', at, c.t('説明', 'Overview'))}${link('versions', `${at}/versions`, c.t('バージョン', 'Versions'), p.versions.length)}${p.images.length > 0 && link('images', `${at}/images`, c.t('画像', 'Images'), p.images.length)}</nav>
 <div class="cols"><div class="main">${main}</div>
-<aside><section><h2>${c.t('対応環境', 'Compatibility')}</h2><dl><dt>Minecraft</dt><dd>${p.games.length ? formatRange(p.games, games) : '-'}</dd><dt>${c.t('サーバー', 'Servers')}</dt><dd>${names(p.loaders) || '-'}</dd></dl></section>
+<aside><section><h2>${c.t('対応環境', 'Compatibility')}</h2><dl><dt>Minecraft</dt><dd>${p.games.length ? formatRange(p.games, games) : '-'}</dd><dt>${runs(c, p)}</dt><dd>${names(p.loaders) || '-'}</dd></dl></section>
 ${p.source_url && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links"><li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li><li><a href="${at}/feed.xml">${glyph('feed')}${c.t('更新を RSS で受け取る', 'Follow updates by RSS')}</a></li></ul></section>`}
 <section><h2>${c.t('詳細', 'Details')}</h2><dl>${p.license && html`<dt>${c.t('ライセンス', 'License')}</dt><dd>${p.license}</dd>`}<dt>${c.t('カテゴリ', 'Category')}</dt><dd>${p.categories.map((k, i) => html`${i ? ', ' : ''}<a href="${c.base || '/'}?cat=${k}">${c.of(CATEGORIES[k])}</a>`)}</dd></dl></section>
-${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p)}`;
+${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}${news && html`<li><a href="#changes">${c.t('最新版で変わったこと', 'What is new')}</a></li>`}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p)}`;
   const large = p.images[0]?.sha ?? c.card(projectCard(p, c.lang)), picture = large ?? p.icon;
   const image = picture && `/media/${picture}`, name = only ? `${p.name} ${only.number}` : p.name;
   const title = only ? name : tab === 'versions' ? c.t(`${name} のバージョン`, `${name} versions`) : tab === 'images' ? c.t(`${name} の画像`, `${name} pictures`) : [name, c.text(p, 'summary')].filter(Boolean).join(' - ');
@@ -230,12 +241,20 @@ ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次
 export const recent = (projects, n) => projects.flatMap(p => p.versions.filter(v => v.published && v.files.length).map(v => ({ p, v })))
   .sort((a, b) => b.v.date.localeCompare(a.v.date)).slice(0, n);
 
-/** The first few points of a changelog, one line each. */
-const points = text => text.split('\n').filter(l => /^[-*] /.test(l)).slice(0, 3).map(l => l.slice(2));
+/** The first few points of a changelog, one line each, and how many there are. */
+const points = (text, n = 3) => text.split('\n').filter(l => /^[-*] /.test(l)).slice(0, n).map(l => l.slice(2));
+const count = text => text.match(/^[-*] /gm)?.length ?? 0;
+
+/** Works that name each other in their descriptions come first, then those that share a category. */
+export function related(p, all, n = 3) {
+  const names = (a, b) => `${a.body_ja}\n${a.body_en}`.includes(b.name);
+  const score = o => (names(p, o) ? 20 : 0) + (names(o, p) ? 10 : 0) + o.categories.filter(k => p.categories.includes(k) && k !== 'utility' && k !== 'management').length; // those two say little
+  return all.filter(o => o.id !== p.id && o.published && o.latest).map(o => [score(o), o]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).slice(0, n).map(([, o]) => o);
+}
 
 export function updatesPage(c, projects) {
   const row = ({ p, v }) => {
-    const text = c.text(v, 'changelog'), some = points(text), rest = (text.match(/^[-*] /gm)?.length ?? 0) - some.length, to = `${c.base}/p/${p.slug}/v/${enc(v.number)}`;
+    const text = c.text(v, 'changelog'), some = points(text), rest = count(text) - some.length, to = `${c.base}/p/${p.slug}/v/${enc(v.number)}`;
     return html`<li>${icon(p, 40)}<div><h2><a href="${to}">${p.name} v${v.number}</a>${channel(c, v)}${ago(c, v.date)}</h2>
 <div class="md">${raw(markdown(some.length ? some.map(l => `- ${l}`).join('\n') : text.split('\n\n')[0]))}</div>
 ${rest > 0 && html`<a class="rest" href="${to}">${c.t(`ほか ${rest} 件の変更`, `${rest} more changes`)}</a>`}</div></li>`;

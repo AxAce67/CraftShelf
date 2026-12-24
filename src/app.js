@@ -8,6 +8,7 @@ import * as admin from './admin.js';
 import { allCards, siteCard } from './cards.js';
 import { checkLogin, checkPassword, hasPassword, limiter, ownerEmail, setLogin } from './auth.js';
 import { compareVersions, parseRange } from './games.js';
+import { imageType } from './images.js';
 import { inspectJar } from './jar.js';
 import { markdown } from './markdown.js';
 import { Bad } from './store.js';
@@ -17,8 +18,6 @@ const ASSETS = path.join(import.meta.dirname, '..', 'public');
 const MIME = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-const imageType = b => b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) ? 'image/png' : b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg'
-  : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : b.toString('latin1', 0, 4) === 'GIF8' ? 'image/gif' : null;
 const head = (file, n = 16) => { const fd = fs.openSync(file); try { const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, 0); return b; } finally { fs.closeSync(fd); } };
 
 async function body(req, max = 1 << 20) {
@@ -166,7 +165,7 @@ export function createApp(store, releases) {
       return go(res, '/admin');
     }
     if (!c.admin) { if (req.method === 'PUT') throw new Bad('ログインし直してください', 401); return go(res, '/admin/login'); }
-    if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.recentDownloads, releases?.status));
+    if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.recentDownloads, releases?.status, store.dailyDownloads(null, 30), store.isImage));
     if (parts[0] === 'logout' && post) { store.endSession(cookie(req)); res.setHeader('set-cookie', 'shelf=; Path=/; Max-Age=0'); return go(res, '/'); }
     if (parts[0] === 'account') {
       if (!post) return page(res, admin.accountPage(c, ownerEmail(), { saved: url.searchParams.has('saved') }));
@@ -187,15 +186,22 @@ export function createApp(store, releases) {
     }
     if (parts[0] === 'cards') { // link pictures, drawn by card.js
       const cards = allCards(store.projects({ drafts: true }));
-      if (!post) return json(res, { cards: cards.filter(x => !store.card(x.key)) });
+      if (!post) return json(res, { cards: cards.filter(x => !store.card(x.key)), thumbs: store.wantThumbs() });
       if (!cards.some(x => x.key === parts[1])) throw new Bad('not found', 404);
       const { hash } = await store.keep(req, 4 << 20), h = head(store.blobPath(hash), 24);
       if (imageType(h) !== 'image/png' || h.readUInt32BE(16) !== 1200 || h.readUInt32BE(20) !== 630) throw new Bad('a 1200x630 PNG is needed');
       store.setCard(parts[1], hash, cards.map(x => x.key));
       return json(res, { ok: true });
     }
-    const project = f => ({ ...f, categories: f.all('categories'), published: f.has('published') });
-    if (parts[0] === 'new') return post ? go(res, `/admin/p/${store.saveProject(null, project(await form(req)))}`) : page(res, admin.projectForm(c, null));
+    if (parts[0] === 'thumbs' && req.method === 'PUT') { // small copies of the pictures, made by card.js
+      if (!store.wantThumbs().includes(parts[1])) throw new Bad('not found', 404);
+      const { hash, size } = await store.keep(req, 2 << 20);
+      if (!imageType(head(store.blobPath(hash)))) throw new Bad('a picture is needed');
+      store.setThumb(parts[1], size < fs.statSync(store.blobPath(parts[1])).size ? hash : parts[1]);
+      return json(res, { ok: true });
+    }
+    const settings = f => ({ name: f.get('name'), slug: f.get('slug'), type: f.get('type'), license: f.get('license'), source_url: f.get('source_url'), categories: f.all('categories') });
+    if (parts[0] === 'new') return post ? go(res, `/admin/p/${store.saveProject(null, settings(await form(req)))}`) : page(res, admin.newPage(c));
     if (parts[0] !== 'p') return notFound(res, c);
     const p = store.project(parts[1], { drafts: true });
     if (!p) return notFound(res, c);
@@ -208,18 +214,28 @@ export function createApp(store, releases) {
         const { hash } = await store.keep(req, 10 << 20);
         if (!imageType(head(store.blobPath(hash)))) throw new Bad('PNG、JPEG、WebP、GIF の画像を選んでください');
         if (what === 'icon') store.setIcon(p.id, hash); else store.addImage(p.id, hash);
-        return json(res, { to: at });
+        return json(res, { to: `${at}/images` });
       }
       if (what === 'file') { const { version } = await takeFile(req, p, { number: url.searchParams.get('number') || undefined, name }); return json(res, { to: `${at}/v/${encodeURIComponent(version.number)}` }); }
       throw new Bad('not found', 404);
     }
-    if (!what) return post ? go(res, `/admin/p/${store.saveProject(p.slug, project(await form(req)))}`) : page(res, admin.projectForm(c, p));
+    if (!what && !post) return page(res, admin.overviewPage(c, p, store.dailyDownloads(p.id, 30), store.isImage));
+    if (!number && ['text', 'images', 'versions', 'settings'].includes(what) && !post) return page(res, admin[`${what}Page`](c, p));
+    if (what === 'text' && post) { const f = await form(req); store.saveProject(p.slug, { ...p, summary_ja: f.get('summary_ja'), summary_en: f.get('summary_en'), body_ja: f.get('body_ja'), body_en: f.get('body_en') }); return go(res, `${at}/text?saved`); }
+    if (what === 'settings' && post) { const slug = store.saveProject(p.slug, { ...p, ...settings(await form(req)) }); return go(res, `/admin/p/${slug}/settings?saved`); }
+    if (what === 'publish' && post) { store.saveProject(p.slug, { ...p, published: (await form(req)).get('on') === '1' }); return go(res, `${at}?saved`); }
+    if (what === 'sync' && post) {
+      const on = (await form(req)).get('on') === '1';
+      store.saveProject(p.slug, { ...p, sync: on });
+      if (on && releases) await releases.check();
+      return go(res, `${at}/text`);
+    }
     if (what === 'delete' && post) { store.deleteProject(p.slug); return go(res, '/admin'); }
     if (what === 'image' && post) {
       const f = await form(req), id = Number(f.get('id'));
       if (!p.images.some(i => i.id === id)) throw new Bad('not found', 404);
-      if (f.has('delete')) store.deleteImage(id); else store.captionImage(id, f.get('caption_ja'), f.get('caption_en'));
-      return go(res, at);
+      if (f.has('delete')) store.deleteImage(id); else if (f.has('zoom')) store.focusImage(id, f.get('x'), f.get('y'), f.get('zoom')); else if (f.has('move')) store.moveImage(p, id, Number(f.get('move'))); else store.captionImage(id, f.get('caption_ja'), f.get('caption_en'));
+      return go(res, `${at}/images${f.has('move') || f.has('delete') ? '' : '?saved'}`);
     }
     const v = what === 'v' && p.versions.find(v => v.number === number);
     if (!v) return notFound(res, c);
@@ -228,9 +244,9 @@ export function createApp(store, releases) {
       if (!post) return page(res, admin.versionForm(c, p, v, store.allGames()));
       const f = await form(req);
       store.tx(() => store.saveVersion(p, v.number, { channel: f.get('channel'), changelog_ja: f.get('changelog_ja'), changelog_en: f.get('changelog_en'), published: f.has('published') }));
-      return go(res, here);
+      return go(res, `${here}?saved`);
     }
-    if (act === 'delete' && post) { store.deleteVersion(v.id); return go(res, at); }
+    if (act === 'delete' && post) { store.deleteVersion(v.id); return go(res, `${at}/versions`); }
     if (act === 'file' && post) {
       const f = await form(req), file = v.files.find(x => x.id === Number(f.get('id')));
       if (!file) throw new Bad('not found', 404);

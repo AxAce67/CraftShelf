@@ -53,7 +53,14 @@ async function draw(card) {
   return new Promise(ok => canvas.toBlob(ok, 'image/png'));
 }
 (async () => {
-  const { cards } = await (await fetch('/admin/cards')).json();
+  const { cards, thumbs } = await (await fetch('/admin/cards')).json();
   for (const card of cards) await fetch(`/admin/cards/${card.key}`, { method: 'PUT', body: await draw(card) });
+  for (const hash of thumbs) { // small copies of the pictures, for the lists
+    const im = await picture(`/media/${hash}`).catch(() => null);
+    if (!im) continue;
+    const k = Math.min(1, 640 / im.width), canvas = Object.assign(document.createElement('canvas'), { width: Math.round(im.width * k), height: Math.round(im.height * k) }), g = canvas.getContext('2d');
+    g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, canvas.width, canvas.height);
+    await fetch(`/admin/thumbs/${hash}`, { method: 'PUT', body: await new Promise(ok => canvas.toBlob(ok, 'image/webp', 0.86)) });
+  }
   document.documentElement.dataset.cards = 'done';
 })().catch(e => console.error('link pictures:', e));

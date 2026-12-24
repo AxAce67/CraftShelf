@@ -28,13 +28,25 @@ function toggle(id, on) {
   document.getElementById(id).classList.toggle('open', on);
   $(`[data-toggle="${id}"]`).setAttribute('aria-expanded', on);
 }
+/** The version and server picked last time are picked again on the next work. */
+const remember = form => { try { localStorage.runs = JSON.stringify(Object.fromEntries(new FormData(form))); } catch { /* storage is off */ } };
+function openDownload() {
+  const form = $('#get [data-pick]'), asked = new URL(location).searchParams;
+  if (!form) return;
+  $('#get').showModal();
+  let last = {};
+  try { last = JSON.parse(localStorage.runs ?? '{}'); } catch { /* nothing kept */ }
+  let other = false;
+  for (const s of form.querySelectorAll('select')) if (!asked.has(s.name) && s.value !== last[s.name] && [...s.options].some(o => o.value === last[s.name])) { s.value = last[s.name]; other = true; }
+  if (other) part(fields(form), 'download').catch(() => { location.href = fields(form); });
+}
 const fields = form => { const url = new URL(form.action); for (const [k, v] of new FormData(form)) if (v) url.searchParams.set(k, v); return url; };
 
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.matches('.find [name=q]') && $('#browse')) { clearTimeout(wait); wait = setTimeout(() => browse(fields(t.form), { replace: true }), 180); }
   else if (t.dataset.param) { const url = new URL(location); t.value ? url.searchParams.set(t.dataset.param, t.value) : url.searchParams.delete(t.dataset.param); browse(url); }
-  else if (t.form?.matches('[data-pick]')) part(fields(t.form), 'download').catch(() => { location.href = fields(t.form); });
+  else if (t.form?.matches('[data-pick]')) { remember(t.form); part(fields(t.form), 'download').catch(() => { location.href = fields(t.form); }); }
 });
 document.addEventListener('submit', e => {
   if (e.target.matches('[data-pick]')) e.preventDefault();
@@ -44,7 +56,7 @@ document.addEventListener('click', e => {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
   const live = e.target.closest('a[data-live]'), open = e.target.closest('[data-open]'), flip = e.target.closest('[data-toggle]');
   if (live) { e.preventDefault(); browse(new URL(live.href)); }
-  if (open && $('#get')) { e.preventDefault(); $('#get').showModal(); }
+  if (open && $('#get')) { e.preventDefault(); openDownload(); }
   if (flip) toggle(flip.dataset.toggle, flip.getAttribute('aria-expanded') !== 'true');
   if (e.target.closest('[data-close]') || e.target.id === 'get') $('#get').close(); // the dialog itself is its backdrop
 });
@@ -65,7 +77,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); $('.find [name=q]').select();
 });
 if ($('#browse')) addEventListener('popstate', () => browse(new URL(location), { push: false }));
-if (location.hash === '#download') { $('#get')?.showModal(); history.replaceState(null, '', location.pathname + location.search); }
+if (location.hash === '#download') { openDownload(); history.replaceState(null, '', location.pathname + location.search); }
 
 /** The picture viewer. Pictures of the work open together; those inside a text open with the others in that text. */
 const viewer = (() => {
@@ -135,9 +147,9 @@ const viewer = (() => {
   }
   return (imgs, first) => {
     if (!box) build();
-    list = imgs.map(i => ({ src: i.closest('a[data-view]')?.href ?? i.src, text: i.dataset.caption ?? i.alt, alt: i.alt }));
+    list = imgs.map(i => ({ src: i.closest('a[data-view]')?.href ?? i.src, small: i.src, text: i.dataset.caption ?? i.alt, alt: i.alt }));
     part('.reel').hidden = part('.back').hidden = part('.next').hidden = list.length < 2;
-    part('.reel').replaceChildren(...list.map((p, n) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', p.text || `${n + 1}`); b.append(Object.assign(new Image(), { src: p.src, alt: '' })); return b; }));
+    part('.reel').replaceChildren(...list.map((p, n) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', p.text || `${n + 1}`); b.append(Object.assign(new Image(), { src: p.small, alt: '' })); return b; }));
     part('.stage img').removeAttribute('src');
     history.pushState({ viewer: true }, '');
     box.showModal();

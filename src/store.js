@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { config } from './config.js';
+import { imageSize } from './images.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, allVersions, compareVersions, isGameVersion } from './games.js';
 
 /** A mistake in what was sent, shown to the sender with its status. */
@@ -37,10 +38,17 @@ export function openStore(dir = config.data) {
       count INTEGER NOT NULL, PRIMARY KEY(project_id, day));
     CREATE TABLE IF NOT EXISTS releases(project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(project_id, tag));
     CREATE TABLE IF NOT EXISTS cards(key TEXT PRIMARY KEY, sha TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS thumbs(sha TEXT PRIMARY KEY, small TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, used TEXT);`);
 
-  const cache = new Map();
+  // Columns that came later. sync: take the texts from the GitHub repository. pos: order of the pictures. path: where in the repository one came from.
+  const has = (table, column) => db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column);
+  if (!has('projects', 'sync')) db.exec('ALTER TABLE projects ADD COLUMN sync INTEGER NOT NULL DEFAULT 1');
+  if (!has('images', 'pos')) db.exec("ALTER TABLE images ADD COLUMN pos INTEGER NOT NULL DEFAULT 0; ALTER TABLE images ADD COLUMN path TEXT NOT NULL DEFAULT ''; UPDATE images SET pos=id");
+  if (!has('images', 'focus')) db.exec("ALTER TABLE images ADD COLUMN focus TEXT NOT NULL DEFAULT ''"); // part shown in the list: x% y% zoom%
+
+  const cache = new Map(), sizes = new Map();
   const q = sql => { let s = cache.get(sql); if (!s) cache.set(sql, s = db.prepare(sql)); return s; };
   const now = () => new Date().toISOString();
   const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
@@ -53,6 +61,15 @@ export function openStore(dir = config.data) {
   const pick = (list, known, label) => { const l = [...new Set([list ?? []].flat())]; for (const x of l) if (!Object.hasOwn(known, x)) throw new Bad(`${label}: ${x}`); return l; };
   const slugOk = s => { if (!/^[a-z0-9][a-z0-9-]{1,48}$/.test(s)) throw new Bad('slug: use a-z, 0-9 and -'); return s; };
 
+  /** Width and height of a stored picture. */
+  const sizeOf = hash => {
+    if (!sizes.has(hash)) {
+      let size = null;
+      try { const fd = fs.openSync(blobPath(hash)), b = Buffer.alloc(1 << 16); try { size = imageSize(b.subarray(0, fs.readSync(fd, b, 0, b.length, 0))); } finally { fs.closeSync(fd); } } catch { /* lost file */ }
+      sizes.set(hash, size);
+    }
+    return sizes.get(hash);
+  };
   const readFile = f => ({ ...f, loaders: JSON.parse(f.loaders), games: JSON.parse(f.games) });
   const S = {
     db, tx, blobPath, now,
@@ -77,7 +94,7 @@ export function openStore(dir = config.data) {
         games: [...new Set(files.flatMap(f => f.games))].sort(compareVersions),
         loaders: Object.keys(LOADERS).filter(l => files.some(f => f.loaders.includes(l))),
         downloads: files.reduce((n, f) => n + f.downloads, 0),
-        images: q('SELECT * FROM images WHERE project_id=? ORDER BY id').all(p.id),
+        images: q('SELECT i.*, coalesce(t.small, i.sha) small FROM images i LEFT JOIN thumbs t ON t.sha=i.sha WHERE project_id=? ORDER BY pos, id').all(p.id).map(i => ({ ...i, size: sizeOf(i.sha) })),
       };
     },
     saveProject(slug, d) {
@@ -86,7 +103,7 @@ export function openStore(dir = config.data) {
         categories: JSON.stringify(pick(d.categories, CATEGORIES, 'categories')), license: text(d.license, 40, 'license'),
         source_url: link(d.source_url, 'source'), modrinth_url: link(d.modrinth_url, 'modrinth'),
         summary_ja: text(d.summary_ja, 300, 'summary'), summary_en: text(d.summary_en, 300, 'summary'),
-        body_ja: text(d.body_ja, 200000, 'body'), body_en: text(d.body_en, 200000, 'body'), published: d.published ? 1 : 0, updated: now(),
+        body_ja: text(d.body_ja, 200000, 'body'), body_en: text(d.body_en, 200000, 'body'), published: d.published ? 1 : 0, sync: d.sync ?? true ? 1 : 0, updated: now(),
       };
       if (!v.name) throw new Bad('name: required');
       if (!Object.hasOwn(TYPES, v.type)) throw new Bad('type: unknown');
@@ -105,10 +122,27 @@ export function openStore(dir = config.data) {
     },
     deleteProject(slug) { const n = q('DELETE FROM projects WHERE slug=?').run(slug).changes; S.sweep(); return n; },
     setIcon(id, hash) { q('UPDATE projects SET icon=? WHERE id=?').run(hash, id); S.sweep(); },
-    addImage(id, hash) { q('INSERT INTO images(project_id, sha) VALUES(?,?)').run(id, hash); },
+    addImage(id, hash, { path: from = '', ja = '', en = '' } = {}) {
+      q('INSERT INTO images(project_id, sha, caption_ja, caption_en, path, pos) SELECT ?,?,?,?,?, coalesce(max(pos),0)+1 FROM images WHERE project_id=?').run(id, hash, text(ja, 200, 'caption'), text(en, 200, 'caption'), from, id);
+    },
+    focusImage(id, x, y, zoom) {
+      const n = [x, y, zoom].map(v => Math.round(Number(v)));
+      if (n.some(v => !Number.isFinite(v)) || n[0] < 0 || n[0] > 100 || n[1] < 0 || n[1] > 100 || n[2] < 100 || n[2] > 400) throw new Bad('focus: out of range');
+      q('UPDATE images SET focus=? WHERE id=?').run(n.join(' '), id);
+    },
+    swapImage(id, hash) { q('UPDATE images SET sha=? WHERE id=?').run(hash, id); },
+    /** Moves a picture one step (-1, 1) or to the front (0). */
+    moveImage(p, id, step) {
+      const order = p.images.map(i => i.id), at = order.indexOf(id), to = step ? Math.min(order.length - 1, Math.max(0, at + step)) : 0;
+      order.splice(to, 0, ...order.splice(at, 1));
+      S.tx(() => order.forEach((x, n) => q('UPDATE images SET pos=? WHERE id=?').run(n, x)));
+    },
+    /** Pictures that have no small copy yet, and keeping one. The owner's browser makes them (public/card.js). */
+    wantThumbs: () => q('SELECT DISTINCT sha FROM images WHERE sha NOT IN (SELECT sha FROM thumbs)').all().map(r => r.sha),
+    setThumb(hash, small) { q('INSERT OR REPLACE INTO thumbs VALUES(?,?)').run(hash, small); },
     captionImage(id, ja, en) { q('UPDATE images SET caption_ja=?, caption_en=? WHERE id=?').run(text(ja, 200, 'caption'), text(en, 200, 'caption'), id); },
     deleteImage(id) { q('DELETE FROM images WHERE id=?').run(id); S.sweep(); },
-    isImage: hash => !!q('SELECT 1 FROM projects WHERE icon=? UNION SELECT 1 FROM images WHERE sha=? UNION SELECT 1 FROM cards WHERE sha=?').get(hash, hash, hash),
+    isImage: hash => !!q('SELECT 1 FROM projects WHERE icon=? UNION SELECT 1 FROM images WHERE sha=? UNION SELECT 1 FROM cards WHERE sha=? UNION SELECT 1 FROM thumbs WHERE small=?').get(hash, hash, hash, hash),
     /** The stored link picture with this key, if it was drawn. */
     card(key) { const h = q('SELECT sha FROM cards WHERE key=?').get(key)?.sha; return h && fs.existsSync(blobPath(h)) ? h : null; },
     /** Keeps a link picture and drops the ones no longer wanted. */
@@ -168,6 +202,12 @@ export function openStore(dir = config.data) {
       const from = new Date(Date.now() + 9 * 3600e3 - (days - 1) * 864e5).toISOString().slice(0, 10);
       return q('SELECT coalesce(sum(count),0) n FROM daily WHERE project_id=? AND day>=?').get(id, from).n;
     },
+    /** Downloads of one work, or of all, for each of the last days. */
+    dailyDownloads(id, days) {
+      const day = n => new Date(Date.now() + 9 * 3600e3 - n * 864e5).toISOString().slice(0, 10);
+      const found = new Map(q('SELECT day, sum(count) n FROM daily WHERE (? IS NULL OR project_id=?) AND day>=? GROUP BY day').all(id, id, day(days - 1)).map(r => [r.day, r.n]));
+      return Array.from({ length: days }, (_, i) => day(days - 1 - i)).map(d => ({ day: d, n: found.get(d) ?? 0 }));
+    },
     /** Every Minecraft version, with any newer one that a file already names. */
     allGames() { return allVersions(q('SELECT DISTINCT value v FROM files, json_each(files.games)').all().map(r => r.v)); },
 
@@ -205,7 +245,8 @@ export function openStore(dir = config.data) {
     /** Removes stored files nothing points to, not even a copy. Recent ones stay: they may be about to be used. */
     sweep(age = 3600e3) {
       const inUse = d => d.prepare('SELECT sha256 h FROM files UNION SELECT icon FROM projects WHERE icon IS NOT NULL UNION SELECT sha FROM images').all().map(r => r.h);
-      const used = new Set([...inUse(db), ...q('SELECT sha FROM cards').all().map(r => r.sha)]); // cards can be drawn again, so copies do not hold them
+      q('DELETE FROM thumbs WHERE sha NOT IN (SELECT sha FROM images)').run();
+      const used = new Set([...inUse(db), ...q('SELECT sha FROM cards UNION SELECT small FROM thumbs').all().map(r => r.sha)]); // cards and small copies can be made again, so copies do not hold them
       for (const day of S.backups()) { const copy = new DatabaseSync(path.join(copies, `shelf-${day}.db`), { readOnly: true }); try { for (const h of inUse(copy)) used.add(h); } finally { copy.close(); } }
       for (const f of fs.readdirSync(blobs)) if (!used.has(f) && Date.now() - fs.statSync(path.join(blobs, f)).mtimeMs > age) fs.rmSync(path.join(blobs, f));
     },

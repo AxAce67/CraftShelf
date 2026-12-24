@@ -19,13 +19,14 @@ async function send(files, url) {
   catch (e) { toast(e.message, true); }
 }
 for (const zone of document.querySelectorAll('.drop')) {
-  const input = zone.querySelector('input'), url = `/admin/p/${zone.dataset.slug}/file${zone.dataset.number ? `?number=${encodeURIComponent(zone.dataset.number)}` : ''}`;
+  const input = zone.querySelector('input'), url = zone.dataset.drop === 'image' ? `/admin/p/${zone.dataset.slug}/image` : `/admin/p/${zone.dataset.slug}/file${zone.dataset.number ? `?number=${encodeURIComponent(zone.dataset.number)}` : ''}`;
   zone.querySelector('button').onclick = () => input.click();
   input.onchange = () => send(input.files, url);
   zone.ondragover = e => { e.preventDefault(); zone.classList.add('over'); };
   zone.ondragleave = () => zone.classList.remove('over');
   zone.ondrop = e => { e.preventDefault(); zone.classList.remove('over'); send(e.dataTransfer.files, url); };
 }
+for (const zone of document.querySelectorAll('[data-find]')) zone.oninput = () => { const q = zone.value.trim().toLowerCase(); for (const r of document.querySelectorAll('#works tbody tr')) r.hidden = !r.dataset.name.toLowerCase().includes(q); };
 for (const b of document.querySelectorAll('[data-pick]')) b.onclick = () => {
   const i = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: b.dataset.pick === 'image' });
   i.onchange = () => send(i.files, `/admin/p/${b.dataset.slug}/${b.dataset.pick}`);
@@ -50,9 +51,9 @@ document.addEventListener('submit', async e => {
     const r = await fetch(e.target.action, { method: 'POST' });
     if (!r.ok) throw new Error();
     const now = new DOMParser().parseFromString(await r.text(), 'text/html');
-    for (const id of ['releases', 'works']) document.getElementById(id).replaceWith(now.getElementById(id));
-    const { added, waiting, failed } = document.getElementById('releases').dataset;
-    toast(added ? `${added} を追加しました` : failed ? '追加できなかったものがあります' : waiting ? `${waiting} は 5 分ほどで追加します` : '新しい版はありませんでした', !added && !!failed);
+    for (const id of ['releases', 'todo', 'works']) document.getElementById(id).replaceWith(now.getElementById(id));
+    const { added, texts, waiting, failed } = document.getElementById('releases').dataset;
+    toast(added ? `${added} を追加しました` : texts ? `${texts} の説明文を新しくしました` : failed ? '取り込めなかったものがあります' : waiting ? `${waiting} は 5 分ほどで追加します` : '新しいものはありませんでした', !added && !texts && !!failed);
   } catch { b.disabled = false; b.textContent = '今すぐ確認'; toast('確認できませんでした。もう一度試してください', true); }
 });
 // Two clicks instead of a dialog: the first one asks.
@@ -64,3 +65,54 @@ for (const b of document.querySelectorAll('[data-confirm]')) {
     setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 4000);
   });
 }
+
+if (new URL(location).searchParams.has('saved')) { toast('保存しました'); history.replaceState(null, '', location.pathname); }
+
+// The description: one language at a time, with the result beside it while writing.
+const texts = document.querySelector('.texts');
+if (texts) {
+  const parts = [...texts.querySelectorAll('.write')], seg = texts.querySelector('.seg'), insert = texts.querySelector('.insert');
+  const show = lang => {
+    for (const p of parts) p.hidden = p.dataset.lang !== lang;
+    for (const b of seg.children) b.setAttribute('aria-pressed', b.dataset.show === lang);
+    sessionStorage.lang = lang;
+  };
+  seg.hidden = false; texts.classList.add('one');
+  if (insert) insert.hidden = false;
+  show(sessionStorage.lang === 'en' ? 'en' : 'ja');
+  texts.addEventListener('click', e => {
+    const pick = e.target.closest('[data-show]'), add = e.target.closest('[data-insert]');
+    if (pick) show(pick.dataset.show);
+    if (!add) return;
+    const p = parts.find(x => !x.hidden), area = p.querySelector('textarea');
+    area.focus(); area.setRangeText(`![${add.dataset[p.dataset.lang]}](/media/${add.dataset.insert})`, area.selectionStart, area.selectionEnd, 'end');
+    area.dispatchEvent(new Event('input', { bubbles: true })); insert.open = false;
+  });
+  for (const p of parts) {
+    const area = p.querySelector('textarea'), out = p.querySelector('.preview');
+    let later, turn = 0;
+    area.addEventListener('input', () => {
+      clearTimeout(later);
+      later = setTimeout(async () => {
+        const mine = ++turn, r = await fetch('/admin/preview', { method: 'POST', body: area.value }).catch(() => null), text = await r?.text();
+        if (mine === turn && r?.ok) out.innerHTML = text;
+      }, 250);
+    });
+    area.addEventListener('scroll', () => { const room = area.scrollHeight - area.clientHeight; if (room > 0) out.scrollTop = area.scrollTop / room * (out.scrollHeight - out.clientHeight); });
+  }
+}
+// Forms that say when something is not saved yet, and ask before leaving the page.
+for (const f of document.querySelectorAll('[data-guard]')) {
+  const say = f.querySelector('.save span'), now = () => new URLSearchParams(new FormData(f)).toString(), first = now();
+  if (!say) continue;
+  let sending = false;
+  const dirty = () => now() !== first;
+  f.addEventListener('input', () => { say.textContent = dirty() ? '保存していない変更があります' : ''; });
+  f.addEventListener('submit', () => { sending = true; });
+  addEventListener('beforeunload', e => { if (!sending && dirty()) e.preventDefault(); });
+  addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); if (dirty()) f.requestSubmit(); } });
+}
+for (const f of document.querySelectorAll('.focus')) f.addEventListener('input', () => {
+  const s = f.querySelector('.cover img').style, at = `${f.x.value}% ${f.y.value}%`;
+  s.objectPosition = s.transformOrigin = at; s.transform = `scale(${f.zoom.value / 100})`;
+});
