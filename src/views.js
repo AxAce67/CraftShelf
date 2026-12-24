@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { SECTIONS, UPDATED } from './about.js';
-import { about as aboutSite, projectCard } from './cards.js';
+import { about as aboutSite, pitch, projectCard } from './cards.js';
 import { config } from './config.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
 import { html, raw } from './html.js';
@@ -37,6 +37,7 @@ const GLYPHS = {
   clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.4 1.6"/>',
   cube: '<path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.7 5.1 8 8.2l5.3-3.1M8 8.2v5.8"/>',
   server: '<rect x="2" y="2.5" width="12" height="4.6" rx="1.2"/><rect x="2" y="8.9" width="12" height="4.6" rx="1.2"/><path d="M4.8 4.8h.1M4.8 11.2h.1"/>',
+  feed: '<path d="M3 7.5A5.5 5.5 0 0 1 8.5 13M3 3a10 10 0 0 1 10 10M3.6 12.4h.1"/>',
   file: '<path d="M4 1.8h5L12.5 5v9.2H4zM9 1.8V5h3.5"/>',
 };
 const glyph = name => raw(`<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${GLYPHS[name]}</svg>`);
@@ -62,20 +63,22 @@ const channel = (c, v) => v.channel === 'release' ? '' : html`<span class="badge
 const draft = c => html`<span class="badge draft">${c.t('下書き', 'Draft')}</span>`;
 const names = list => list.map(l => LOADERS[l]).join(', ');
 
-export function layout(c, { title, description, body, nav = '', hidden = {}, image = '', wide = false }) {
+export function layout(c, { title, share = title, description, body, nav = '', hidden = {}, image = '', wide = false, data = null, feeds = [] }) {
   const other = c.lang === 'en' ? (c.url.pathname.replace(/^\/en(?=\/|$)/, '') || '/') : `/en${c.url.pathname === '/' ? '' : c.url.pathname}`;
   const here = config.url + c.url.pathname, card = image ? null : c.card(), shown = image || (card && `/media/${card}`) || asset('icon.png');
   wide ||= !!card;
+  const [ja, en] = c.lang === 'en' ? [other, c.url.pathname] : [c.url.pathname, other];
   const tab = (id, href, label) => html`<a href="${href}"${nav === id ? raw(' aria-current="page"') : ''}>${label}</a>`;
   return html`<!doctype html>
 <html lang="${c.lang}"${c.theme && html` data-theme="${c.theme}"`}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title ? `${title} - ${config.name}` : `${config.name} - ${aboutSite(c.lang)}`}</title>
 ${description && html`<meta name="description" content="${description}"><meta property="og:description" content="${description}">`}
-<meta property="og:title" content="${title || config.name}"><meta property="og:site_name" content="${config.name}"><meta property="og:type" content="website">
+<meta property="og:title" content="${share || config.name}"><meta property="og:site_name" content="${config.name}"><meta property="og:type" content="website">
 <meta property="og:url" content="${here}"><meta property="og:image" content="${config.url}${shown}"><meta property="og:locale" content="${c.t('ja_JP', 'en_US')}">
 <meta name="twitter:card" content="${wide ? 'summary_large_image' : 'summary'}"><meta name="theme-color" content="#1f5fe0">
-<link rel="canonical" href="${here}"><link rel="alternate" hreflang="${c.lang}" href="${here}"><link rel="alternate" hreflang="${c.lang === 'en' ? 'ja' : 'en'}" href="${config.url}${other}">
-<link rel="alternate" type="application/atom+xml" title="${config.name}" href="${c.base}/feed.xml">
+<link rel="canonical" href="${here}"><link rel="alternate" hreflang="ja" href="${config.url}${ja}"><link rel="alternate" hreflang="en" href="${config.url}${en}"><link rel="alternate" hreflang="x-default" href="${config.url}${en}">
+<link rel="alternate" type="application/atom+xml" title="${config.name}" href="${c.base}/feed.xml">${feeds.map(([name, href]) => html`<link rel="alternate" type="application/atom+xml" title="${name}" href="${href}">`)}
+${data && raw(`<script type="application/ld+json">${JSON.stringify(data).replaceAll('<', '\\u003c')}</script>`)}
 <link rel="icon" href="${asset('mark.svg')}" type="image/svg+xml"><link rel="apple-touch-icon" href="${asset('icon.png')}"><link rel="stylesheet" href="${asset('style.css')}">${script('site.js')}${c.admin && script('card.js')}</head>
 <body><header class="top"><div class="wrap">
 <a class="brand" href="${c.base || '/'}"><img src="${asset('mark.svg')}" width="30" height="30" alt=""><span style="--word:url(${asset('wordmark.svg')})">${config.name}</span></a>
@@ -147,7 +150,9 @@ ${facet('cat', c.t('カテゴリ', 'Category'), pairs(CATEGORIES))}${facet('on',
 <select data-param="sort" aria-label="${c.t('並び順', 'Sort')}">${[['', c.t('更新が新しい順', 'Recently updated')], ['downloads', c.t('ダウンロードが多い順', 'Most downloaded')], ['name', c.t('名前順', 'Name')]].map(([v, l]) => html`<option value="${v}"${v === sort ? raw(' selected') : ''}>${l}</option>`)}</select></div></div>
 ${chosen.length > 0 && html`<p class="chosen">${chosen.map(([k, l]) => html`<a data-live href="${link({ [k]: '' })}" aria-label="${c.t(`${l} を外す`, `Remove ${l}`)}">${l}${glyph('close')}</a>`)}${chosen.length > 1 && html`<a data-live class="clear" href="${c.base || '/'}">${c.t('すべて外す', 'Clear all')}</a>`}</p>`}
 ${found.length ? html`<ul class="list">${found.map(row)}</ul>` : html`<div class="empty"><h2>${c.t('見つかりませんでした', 'No results')}</h2><p>${c.t('別の言葉で探すか、絞り込みを外してください。', 'Try other words or remove a filter.')}</p><a data-live class="button plain" href="${c.base || '/'}">${c.t('すべて表示', 'Show all')}</a></div>`}</div></div>`;
-  return layout(c, { body, nav: 'list', hidden: { ...f, q: '', sort }, description: aboutSite(c.lang) });
+  return layout(c, { body, nav: 'list', hidden: { ...f, q: '', sort }, description: pitch(c.lang), data: {
+    '@context': 'https://schema.org', '@type': 'WebSite', name: config.name, url: `${config.url}${c.base}/`, inLanguage: c.lang,
+  } });
 }
 
 /** The newest file for a Minecraft version and a server type. */
@@ -174,6 +179,21 @@ ${folder && html`<p class="hint">${raw(c.t(`サーバーの <code>${folder}</cod
     : html`<p class="hint">${c.t('この組み合わせに対応したファイルはありません。別のバージョンかサーバーを選んでください。', 'No file supports this combination. Choose another version or server.')}</p>`}</div></dialog>`;
 }
 
+/** What search engines show under a project's name: what it does, what it runs on, and that it is free. */
+function pitchOf(c, p, games) {
+  const summary = c.text(p, 'summary').replace(/[。.]$/, ''), on = names(p.loaders), mc = formatRange(p.games, games);
+  if (!p.latest) return summary;
+  return c.t(`${summary}。Minecraft ${mc} の ${on} で動く${TYPES[p.type][0]}です。無料でダウンロードできます。`,
+    `${summary}. A free ${TYPES[p.type][1].toLowerCase()} for ${on} on Minecraft ${mc}.`);
+}
+/** The same facts in the form search engines read (schema.org). */
+const dataOf = (c, p, games, image) => p.latest && {
+  '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: p.name, description: c.text(p, 'summary'),
+  url: `${config.url}${c.base}/p/${p.slug}`, applicationCategory: 'GameApplication', operatingSystem: `Minecraft ${formatRange(p.games, games)} (${names(p.loaders)})`,
+  softwareVersion: p.latest.number, dateModified: p.latest.date, inLanguage: c.lang, ...(image && { image: config.url + image }),
+  author: { '@type': 'Person', name: config.author, url: config.home }, offers: { '@type': 'Offer', price: '0', priceCurrency: 'JPY' },
+};
+
 export function projectPage(c, p, games, tab, only = null) {
   const at = `${c.base}/p/${p.slug}`;
   const link = (id, href, label, n) => html`<a href="${href}"${tab === id ? raw(' aria-current="page"') : ''}>${label}${n > 0 && html`<span class="n">${n}</span>`}</a>`;
@@ -198,11 +218,13 @@ ${p.latest && html`<p class="meta"><span>${glyph('file')}v${p.latest.number}${ch
 <nav class="tabs">${link('about', at, c.t('説明', 'Overview'))}${link('versions', `${at}/versions`, c.t('バージョン', 'Versions'), p.versions.length)}${p.images.length > 0 && link('images', `${at}/images`, c.t('画像', 'Images'), p.images.length)}</nav>
 <div class="cols"><div class="main">${main}</div>
 <aside><section><h2>${c.t('対応環境', 'Compatibility')}</h2><dl><dt>Minecraft</dt><dd>${p.games.length ? formatRange(p.games, games) : '-'}</dd><dt>${c.t('サーバー', 'Servers')}</dt><dd>${names(p.loaders) || '-'}</dd></dl></section>
-${p.source_url && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links"><li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li></ul></section>`}
+${p.source_url && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links"><li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li><li><a href="${at}/feed.xml">${glyph('feed')}${c.t('更新を RSS で受け取る', 'Follow updates by RSS')}</a></li></ul></section>`}
 <section><h2>${c.t('詳細', 'Details')}</h2><dl>${p.license && html`<dt>${c.t('ライセンス', 'License')}</dt><dd>${p.license}</dd>`}<dt>${c.t('カテゴリ', 'Category')}</dt><dd>${p.categories.map((k, i) => html`${i ? ', ' : ''}<a href="${c.base || '/'}?cat=${k}">${c.of(CATEGORIES[k])}</a>`)}</dd></dl></section>
 ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p)}`;
   const large = p.images[0]?.sha ?? c.card(projectCard(p, c.lang)), picture = large ?? p.icon;
-  return layout(c, { title: only ? `${p.name} ${only.number}` : p.name, description: c.text(p, 'summary'), body, image: picture && `/media/${picture}`, wide: !!large });
+  const image = picture && `/media/${picture}`, name = only ? `${p.name} ${only.number}` : p.name;
+  const title = only ? name : tab === 'versions' ? c.t(`${name} のバージョン`, `${name} versions`) : tab === 'images' ? c.t(`${name} の画像`, `${name} pictures`) : [name, c.text(p, 'summary')].filter(Boolean).join(' - ');
+  return layout(c, { title, share: name, description: pitchOf(c, p, games), body, image, wide: !!large, data: tab === 'about' && dataOf(c, p, games, image), feeds: [[p.name, `${at}/feed.xml`]] });
 }
 
 export const recent = (projects, n) => projects.flatMap(p => p.versions.filter(v => v.published && v.files.length).map(v => ({ p, v })))
@@ -228,17 +250,20 @@ export const aboutPage = c => layout(c, {
 <p class="when">${c.t('最終更新', 'Last updated')}: ${day(UPDATED)}</p></div></div>`,
 });
 
-export function feed(c, projects) {
-  const list = recent(projects, 30);
+/** New versions of every project, or of the one given. */
+export function feed(c, projects, only = null) {
+  const list = recent(only ? [only] : projects, 30), at = config.url + c.base + (only ? `/p/${only.slug}` : '');
   return html`<?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${c.lang}"><title>${config.name}</title><id>${config.url}${c.base}/</id><link href="${config.url}${c.base}/"/><link rel="self" href="${config.url}${c.base}/feed.xml"/>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="${c.lang}"><title>${only ? `${only.name} - ${config.name}` : config.name}</title><id>${at}${only ? '' : '/'}</id><link href="${at}${only ? '' : '/'}"/><link rel="self" href="${at}/feed.xml"/>
 <updated>${list[0]?.v.date ?? '2026-01-01T00:00:00Z'}</updated><author><name>${config.author}</name></author>
 ${list.map(({ p, v }) => { const u = `${config.url}${c.base}/p/${p.slug}/v/${enc(v.number)}`; return html`<entry><title>${p.name} ${v.number}</title><id>${u}</id><link href="${u}"/><updated>${v.date}</updated><content type="html">${markdown(c.text(v, 'changelog'))}</content></entry>`; })}</feed>`;
 }
 /** Every public page, for search engines. */
 export function sitemap(projects) {
-  const pages = ['/', '/updates', '/about', ...projects.flatMap(p => [`/p/${p.slug}`, `/p/${p.slug}/versions`])];
+  const newest = recent(projects, 1)[0]?.v.date;
+  const pages = [['/', newest], ['/updates', newest], ['/about', UPDATED], ...projects.flatMap(p => [[`/p/${p.slug}`, p.updated], [`/p/${p.slug}/versions`, p.latest?.date]])];
+  const url = (lang, u) => config.url + (lang === 'en' ? `/en${u === '/' ? '' : u}` : u);
   return html`<?xml version="1.0" encoding="utf-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${pages.flatMap(u => [u, `/en${u === '/' ? '' : u}`]).map(u => html`<url><loc>${config.url}${u}</loc></url>`)}</urlset>`;
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${pages.flatMap(([u, date]) => ['ja', 'en'].map(lang => html`<url><loc>${url(lang, u)}</loc>${date && html`<lastmod>${date}</lastmod>`}${['ja', 'en'].map(l => html`<xhtml:link rel="alternate" hreflang="${l}" href="${url(l, u)}"/>`)}</url>`))}</urlset>`;
 }
 export const messagePage = (c, title, message) => layout(c, { title, body: html`<div class="empty"><h1>${title}</h1><p>${message}</p><a class="button plain" href="${c.base || '/'}">${c.t('一覧に戻る', 'Back to the list')}</a></div>` });

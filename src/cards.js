@@ -8,6 +8,11 @@ const make = card => ({ ...card, key: createHash('sha256').update(JSON.stringify
 
 export const about = lang => lang === 'en' ? 'Plugins for Minecraft servers' : 'Minecraft サーバー用プラグイン';
 
+/** The front page's description for search engines. */
+export const pitch = lang => lang === 'en'
+  ? 'Free plugins for Minecraft servers (Paper and more): graves, backpacks, economy, a web map, chat and others. Each page lists the Minecraft versions it works on, pictures and what changed.'
+  : 'Paper などの Minecraft サーバーで使える無料プラグインの配布サイトです。お墓、バックパック、経済、Web マップ、チャットなど。対応バージョン、画像、変更内容を日本語で確かめてからダウンロードできます。';
+
 export function projectCard(p, lang) {
   const text = lang === 'en' ? p.summary_en || p.summary_ja : p.summary_ja || p.summary_en;
   return make({ lang, title: p.name, text, icons: p.icon ? [p.icon] : [], site: config.name, address: config.address });

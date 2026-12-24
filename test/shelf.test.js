@@ -163,6 +163,26 @@ test('Shared links carry a picture, and search engines get a list of pages', asy
   assert.match(await (await call('GET', '/robots.txt')).text(), /Disallow: \/admin/);
 });
 
+test('Search engines get what a work does, runs on and costs, and each work has its own feed', async () => {
+  store.saveProject(null, { slug: 'found', name: 'Found', type: 'plugin', categories: ['economy'], published: true, summary_ja: 'お店</script>を開く', summary_en: 'Opens shops' });
+  const bytes = jar('1.0.0');
+  assert.equal((await api('PUT', 'found/versions/1.0.0/files/Found-1.0.0.jar?loaders=paper&mc=1.21.8', bytes)).status, 201);
+  await api('PATCH', 'found/versions/1.0.0', JSON.stringify({ published: true }));
+  const ja = await (await call('GET', '/p/found')).text(), en = await (await call('GET', '/en/p/found')).text();
+  assert.match(en, /<title>Found - Opens shops - /);
+  assert.match(en, /name="description" content="Opens shops\. A free plugin for Paper on Minecraft 1\.21\.8\."/);
+  assert.match(en, /property="og:title" content="Found"/);
+  for (const text of [ja, en]) for (const lang of ['ja', 'en', 'x-default']) assert.equal(text.split(`hreflang="${lang}"`).length, 2);
+  const data = JSON.parse(ja.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]);
+  assert.deepEqual([data['@type'], data.description, data.softwareVersion, data.offers.price], ['SoftwareApplication', 'お店</script>を開く', '1.0.0', '0']);
+  assert.match(await (await call('GET', '/en/p/found/versions')).text(), /<title>Found versions - /);
+  const own = await (await call('GET', '/en/p/found/feed.xml')).text();
+  assert.ok(own.includes('/en/p/found/v/1.0.0') && own.includes('<title>Found - ') && !own.includes('demo'));
+  assert.equal((await call('GET', '/p/hidden/feed.xml')).status, 404);
+  assert.match(await (await call('GET', '/sitemap.xml')).text(), /<loc>[^<]*\/p\/found<\/loc><lastmod>20[^<]*<\/lastmod><xhtml:link rel="alternate" hreflang="ja"/);
+  store.deleteProject?.('found');
+});
+
 test('A link picture is shown until the work changes', async () => {
   const cookie = `shelf=${store.newSession()}`, h = { cookie, origin: base };
   assert.equal((await call('GET', '/admin/cards')).status, 303);

@@ -254,6 +254,7 @@ export function createApp(store, releases) {
       if (!p) return notFound(res, c);
       const games = store.allGames();
       if (!tab) return page(res, views.projectPage(c, p, games, 'about'));
+      if (tab === 'feed.xml' && !number) return send(res, 200, 'application/atom+xml; charset=utf-8', String(views.feed(c, [], p)));
       if ((tab === 'versions' || tab === 'images') && !number) return page(res, views.projectPage(c, p, games, tab));
       const v = tab === 'v' && p.versions.find(v => v.number === number);
       if (v) return page(res, views.projectPage(c, p, games, 'versions', v));
