@@ -39,7 +39,7 @@ ${projects.map(p => html`<tr><td><a class="named" href="/admin/p/${p.slug}">${ic
 const editor = (name, label, value, rows) => html`<label class="edit">${label}<textarea name="${name}" rows="${rows}" data-preview>${value}</textarea></label>`;
 
 export function projectForm(c, p) {
-  const v = p ?? { slug: '', name: '', type: 'plugin', categories: [], license: 'MIT', source_url: '', modrinth_url: '', published: 0 };
+  const v = p ?? { slug: '', name: '', type: 'plugin', categories: [], license: 'MIT', source_url: '', published: 0 };
   return page(c, p ? p.name : '作品を追加', html`<p class="crumb"><a href="/admin">管理</a></p>
 <div class="bar"><h1>${p ? p.name : '作品を追加'}</h1>${p && html`<div><a class="button plain" href="/p/${p.slug}">ページを見る</a></div>`}</div>
 ${p && html`<section class="panel"><h2>バージョン</h2>
@@ -56,8 +56,7 @@ ${p.images.map(i => html`<form class="picture" method="post" action="/admin/p/${
 <label>アドレスの名前（/p/ のあと）<input name="slug" value="${v.slug}" required pattern="[a-z0-9][a-z0-9\\-]+" maxlength="49"></label>
 <label>種類<select name="type">${Object.entries(TYPES).map(([k, l]) => html`<option value="${k}"${on(k === v.type, 'selected')}>${l[0]}</option>`)}</select></label>
 <label>ライセンス<input name="license" value="${v.license}"></label>
-<label>ソースコードの URL<input type="url" name="source_url" value="${v.source_url}"></label>
-<label>Modrinth の URL<input type="url" name="modrinth_url" value="${v.modrinth_url}"></label></div>
+<label>ソースコードの URL<input type="url" name="source_url" value="${v.source_url}"></label></div>
 <fieldset><legend>分類</legend>${Object.entries(CATEGORIES).map(([k, l]) => html`<label class="check"><input type="checkbox" name="categories" value="${k}"${on(v.categories.includes(k), 'checked')}>${l[0]}</label>`)}</fieldset>
 <div class="two"><label>一行の説明（日本語）<input name="summary_ja" value="${v.summary_ja}" maxlength="300"></label><label>一行の説明（英語）<input name="summary_en" value="${v.summary_en}" maxlength="300"></label>
 ${editor('body_ja', '説明（日本語、Markdown）', v.body_ja, 18)}${editor('body_en', '説明（英語、Markdown）', v.body_en, 18)}</div>

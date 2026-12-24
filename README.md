@@ -53,7 +53,6 @@ The data is in `/data`.
 | `SITE_AUTHOR` | Name shown as the author | `AKi` |
 | `SITE_HOME` | The author's own site (linked in the footer) | `https://aki.sh` |
 | `SITE_GITHUB` | GitHub account (link) | `AxAce67` |
-| `SITE_MODRINTH` | Modrinth account (link) | `Aki2957` |
 | `HOST` / `PORT` | Where to listen | `127.0.0.1` / `8200` |
 | `DATA_DIR` | Where the data is kept | `data/` |
 | `CLIENT_IP_HEADER` | Behind a proxy, the header with the visitor's address (`cf-connecting-ip` for Cloudflare) | none |

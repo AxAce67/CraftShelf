@@ -96,7 +96,7 @@ function footer(c) {
 ${column(c.t('プラグイン', 'Plugins'), works.slice(0, 6).map(p => [`${c.base}/p/${p.slug}`, p.name]))}
 ${column(c.t('サーバー', 'Servers'), servers.map(k => [`${home}?on=${k}`, LOADERS[k]]))}
 ${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS'], [`${c.base}/about`, c.t('このサイトについて', 'About')], [`${c.base}/about#privacy`, c.t('プライバシー', 'Privacy')]])}
-${column(c.t('リンク', 'Links'), [[config.home, new URL(config.home).host], [`https://github.com/${config.github}`, 'GitHub'], [`https://modrinth.com/user/${config.modrinth}`, 'Modrinth']])}
+${column(c.t('リンク', 'Links'), [[config.home, new URL(config.home).host], [`https://github.com/${config.github}`, 'GitHub']])}
 </nav><div class="legal"><a href="${config.home}">© ${config.author}</a><small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div>
 <div class="giant" aria-hidden="true"><img src="${asset('mark.svg')}" alt=""><span style="--word:url(${asset('wordmark.svg')})"></span></div></div></footer>`;
 }
@@ -198,7 +198,7 @@ ${p.latest && html`<p class="meta"><span>${glyph('file')}v${p.latest.number}${ch
 <nav class="tabs">${link('about', at, c.t('説明', 'Overview'))}${link('versions', `${at}/versions`, c.t('バージョン', 'Versions'), p.versions.length)}${p.images.length > 0 && link('images', `${at}/images`, c.t('画像', 'Images'), p.images.length)}</nav>
 <div class="cols"><div class="main">${main}</div>
 <aside><section><h2>${c.t('対応環境', 'Compatibility')}</h2><dl><dt>Minecraft</dt><dd>${p.games.length ? formatRange(p.games, games) : '-'}</dd><dt>${c.t('サーバー', 'Servers')}</dt><dd>${names(p.loaders) || '-'}</dd></dl></section>
-${(p.source_url || p.modrinth_url) && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links">${p.source_url && html`<li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li>`}${p.modrinth_url && html`<li><a href="${p.modrinth_url}">${glyph('out')}Modrinth</a></li>`}</ul></section>`}
+${p.source_url && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links"><li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li></ul></section>`}
 <section><h2>${c.t('詳細', 'Details')}</h2><dl>${p.license && html`<dt>${c.t('ライセンス', 'License')}</dt><dd>${p.license}</dd>`}<dt>${c.t('カテゴリ', 'Category')}</dt><dd>${p.categories.map((k, i) => html`${i ? ', ' : ''}<a href="${c.base || '/'}?cat=${k}">${c.of(CATEGORIES[k])}</a>`)}</dd></dl></section>
 ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p)}`;
   const large = p.images[0]?.sha ?? c.card(projectCard(p, c.lang)), picture = large ?? p.icon;
