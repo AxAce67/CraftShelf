@@ -175,3 +175,30 @@ for (const pre of document.querySelectorAll('.main .md pre')) {
   const box = Object.assign(document.createElement('div'), { className: 'codebox' });
   pre.replaceWith(box); box.append(pre, b);
 }
+
+// The table of contents shows which part is being read.
+{
+  const links = [...document.querySelectorAll('.toc a')], heads = links.map(a => document.getElementById(decodeURIComponent(a.hash.slice(1))));
+  const side = document.querySelector('.toc')?.closest('aside');
+  let picked = null, waiting = false;
+  const mark = () => {
+    waiting = false;
+    // The line that a heading has to pass is 30% down the window, and moves down near the end of the page, where the last ones cannot reach the top.
+    const root = document.documentElement, tall = root.clientHeight, left = root.scrollHeight - tall - scrollY;
+    const top = Math.max(110, tall * 0.3), line = top + Math.max(0, 1 - left / tall) * (tall - top);
+    const now = picked ?? links[heads.findLastIndex(h => h && h.getBoundingClientRect().top <= line)] ?? links[0];
+    if (now.hasAttribute('aria-current')) return;
+    for (const a of links) a === now ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
+    const a = now.getBoundingClientRect(), s = side.getBoundingClientRect();
+    if (a.bottom > s.bottom) side.scrollTop += a.bottom - s.bottom + 12; else if (a.top < s.top) side.scrollTop -= s.top - a.top + 12;
+  };
+  const soon = () => { if (!waiting) { waiting = true; requestAnimationFrame(mark); } };
+  if (links.length) {
+    // A part that was chosen stays marked until the reader moves on, also when it cannot come to the top.
+    for (const a of links) a.addEventListener('click', () => { picked = a; soon(); });
+    for (const type of ['wheel', 'touchmove', 'keydown', 'pointerdown']) addEventListener(type, () => { picked = null; }, { passive: true });
+    addEventListener('scroll', soon, { passive: true });
+    addEventListener('resize', soon);
+    mark();
+  }
+}
