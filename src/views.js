@@ -38,15 +38,17 @@ const GLYPHS = {
   cube: '<path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.7 5.1 8 8.2l5.3-3.1M8 8.2v5.8"/>',
   server: '<rect x="2" y="2.5" width="12" height="4.6" rx="1.2"/><rect x="2" y="8.9" width="12" height="4.6" rx="1.2"/><path d="M4.8 4.8h.1M4.8 11.2h.1"/>',
   feed: '<path d="M3 7.5A5.5 5.5 0 0 1 8.5 13M3 3a10 10 0 0 1 10 10M3.6 12.4h.1"/>',
+  site: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 1.8 2.6 3.8 2.6 6S10 12.2 8 14C6 12.2 5.4 10.2 5.4 8S6 3.800 8 2z"/>',
+  book: '<path d="M3 2.500h8.500a1 1 0 0 1 1 1v10H4.200A1.200 1.200 0 0 1 3 12.300zM3 12.300a1.200 1.200 0 0 1 1.200-1.200h8.300M6 5.500h3.500"/>',
   file: '<path d="M4 1.8h5L12.5 5v9.2H4zM9 1.8V5h3.5"/>',
 };
 const glyph = name => raw(`<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${GLYPHS[name]}</svg>`);
 
 /** What a page needs to know about the visitor: language, whether it is the owner, and the address. */
-export function context({ lang, admin, url, theme = '', card = () => null, works = () => [] }) {
+export function context({ lang, admin, url, theme = '', mid = h => h, card = () => null, works = () => [] }) {
   const base = lang === 'en' ? '/en' : '';
   return {
-    lang, admin, url, base, theme, card, works, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
+    lang, admin, url, base, theme, mid, card, works, t: (ja, en) => lang === 'en' ? en : ja, of: pair => pair[lang === 'en' ? 1 : 0],
     // Text in the visitor's language, or in the other one when it is missing.
     text: (o, key) => (lang === 'en' ? o[`${key}_en`] || o[`${key}_ja`] : o[`${key}_ja`] || o[`${key}_en`]) || '',
   };
@@ -152,7 +154,7 @@ ${p.latest && html`<ul class="facts"><li title="${c.t('対応する Minecraft', 
   const body = html`<div id="browse" class="browse"><aside id="facets">
 ${facet('cat', c.t('カテゴリ', 'Category'), pairs(CATEGORIES))}${facet('on', c.t('動かす環境', 'Runs on'), LOADERS)}${new Set(projects.map(p => p.type)).size > 1 && facet('type', c.t('種類', 'Kind'), pairs(TYPES))}
 <section><h2><label for="mc">Minecraft</label></h2><select id="mc" data-param="mc"><option value="">${c.t('すべてのバージョン', 'Any version')}</option>${games.filter(v => used.has(v)).reverse().map(v => html`<option${v === f.mc ? raw(' selected') : ''}>${v}</option>`)}</select></section></aside>
-<div class="results"><div class="bar"><h1>${c.t('プラグイン', 'Plugins')} <span class="n">${found.length}</span></h1><div>
+<div class="results"><div class="bar"><h1>${c.t('プラグイン', 'Plugins')} <span class="n">${found.length}</span></h1><p class="hello">${c.t('Minecraft サーバーに入れるプラグインと Mod です。どれも無料で使えます。', 'Plugins and mods for Minecraft servers. All of them are free.')}</p><div>
 <button type="button" class="button plain more" data-toggle="facets" aria-expanded="false">${glyph('filter')}${c.t('絞り込み', 'Filter')}</button>
 <select data-param="sort" aria-label="${c.t('並び順', 'Sort')}">${[['', c.t('更新が新しい順', 'Recently updated')], ['downloads', c.t('ダウンロードが多い順', 'Most downloaded')], ['name', c.t('名前順', 'Name')]].map(([v, l]) => html`<option value="${v}"${v === sort ? raw(' selected') : ''}>${l}</option>`)}</select></div></div>
 ${chosen.length > 0 && html`<p class="chosen">${chosen.map(([k, l]) => html`<a data-live href="${link({ [k]: '' })}" aria-label="${c.t(`${l} を外す`, `Remove ${l}`)}">${l}${glyph('close')}</a>`)}${chosen.length > 1 && html`<a data-live class="clear" href="${c.base || '/'}">${c.t('すべて外す', 'Clear all')}</a>`}</p>`}
@@ -170,7 +172,7 @@ export function choose(p, mc, on) {
 export const fileUrl = (p, v, f) => `/files/${p.slug}/${enc(v.number)}/${enc(f.name)}`;
 
 /** The window behind the download button: pick the server, get the one right file. */
-function downloadDialog(c, p) {
+function downloadDialog(c, p, start) {
   const g = k => c.url.searchParams.get(k);
   const mc = p.games.includes(g('mc')) ? g('mc') : p.games.at(-1);
   const on = p.loaders.includes(g('on')) ? g('on') : p.loaders.find(l => p.latest.files.some(f => f.games.includes(mc) && f.loaders.includes(l))) ?? p.loaders[0];
@@ -182,9 +184,13 @@ function downloadDialog(c, p) {
 ${hit ? html`<div class="file">${glyph('file')}<div><strong>${hit.f.name}</strong><small>v${hit.v.number}・${c.of(CHANNELS[hit.v.channel])}・${size(hit.f.size)}</small></div></div>
 <a class="button" href="${fileUrl(p, hit.v, hit.f)}">${glyph('download')}${c.t('ダウンロード', 'Download')}</a>
 ${folder && html`<p class="hint">${raw(p.type === 'mod' ? c.t('Minecraft の <code>mods</code> フォルダに入れて、ゲームを起動し直してください。', 'Put it in the <code>mods</code> folder of your Minecraft and start the game again.') : c.t(`サーバーの <code>${folder}</code> フォルダに入れて、再起動してください。`, `Put it in your server's <code>${folder}</code> folder and restart.`))}</p>`}
+${start && html`<a class="rest" data-close href="${c.base}/p/${p.slug}#${start}">${c.t('はじめ方を見る', 'How to start')}</a>`}
 <details><summary>SHA-256</summary><code class="hash">${hit.f.sha256}</code></details>`
     : html`<p class="hint">${c.t('この組み合わせに対応したファイルはありません。別のバージョンかサーバーを選んでください。', 'No file supports this combination. Choose another version or server.')}</p>`}</div></dialog>`;
 }
+
+/** "craftmcp.aki.sh/docs" for the address of a link. */
+const hostOf = url => url.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '');
 
 /** What search engines show under a project's name: what it does, what it runs on, and that it is free. */
 function pitchOf(c, p, games) {
@@ -201,10 +207,29 @@ const dataOf = (c, p, games, image) => p.latest && {
   author: { '@type': 'Person', name: config.author, url: config.home }, offers: { '@type': 'Offer', price: '0', priceCurrency: 'JPY' },
 };
 
+/**
+ * Lays the description out for reading. A part (h3) with one picture becomes text beside its picture, parts that are only
+ * lists stand in two columns, two pictures in a row stand side by side, and the picture at the top of the page is left out where it would only repeat. Pictures load in page size.
+ */
+export function dress(c, text, lead) {
+  const PIC = /<p><img src="[^"]*"[^>]*><\/p>/g, out = [];
+  let groups = [];
+  const close = () => { if (groups.length) out.push(groups.length > 1 ? `<div class="groups">${groups.join('')}</div>` : groups[0]); groups = []; };
+  for (const part of text.split(/(?=<h[23] id=)/)) {
+    const pics = part.match(PIC) ?? [];
+    if (!pics.length && /^<h3 [^>]*>[^\n]*?<\/h3><ul>.*<\/ul>$/s.test(part) && !/<\/ul>(?!<\/li>|$)/.test(part)) { groups.push(`<section>${part}</section>`); continue; }
+    close();
+    if (part.startsWith('<h3') && pics.length === 1 && !part.includes('<table')) out.push(`<section class="feat"><div>${part.replace(pics[0], '')}</div>${pics[0]}</section>`);
+    else out.push(part.replace(PIC, m => lead && m.includes(`"/media/${lead}"`) ? '' : m));
+  }
+  close();
+  return out.join('').replace(/(?:<p><img src="[^"]*"[^>]*><\/p>){2}/g, m => `<div class="pair">${m}</div>`).replace(/<img src="\/media\/([0-9a-f]{64})"/g, (_, h) => `<img src="/media/${c.mid(h)}" data-full="/media/${h}"`);
+}
+
 export function projectPage(c, p, games, tab, only = null) {
   const at = `${c.base}/p/${p.slug}`;
   const link = (id, href, label, n) => html`<a href="${href}"${tab === id ? raw(' aria-current="page"') : ''}>${label}${n > 0 && html`<span class="n">${n}</span>`}</a>`;
-  const about = markdown(c.text(p, 'body'));
+  const about = dress(c, markdown(c.text(p, 'body')), p.images[0]?.sha), wide = p.images[0]?.size && p.images[0].size[0] / p.images[0].size[1] > 2.2, side = Math.min(3, p.images.length - 1);
   const parts = [...about.matchAll(/<h2 id="([^"]+)">(.*?)<\/h2>/g)].map(m => [raw(m[1]), raw(m[2].replace(/<[^>]+>/g, ''))]);
 
   const files = v => html`<ul class="files">${v.files.map(f => html`<li>${glyph('file')}<a href="${fileUrl(p, v, f)}">${f.name}</a><span>${names(f.loaders)}</span><span>${formatRange(f.games, games)}</span><span class="n">${size(f.size)}</span>${only && html`<code class="hash">SHA-256: ${f.sha256}</code>`}</li>`)}</ul>`;
@@ -217,21 +242,22 @@ ${v.files.length > 3 && !only ? html`<details class="assets"><summary>${c.t(`フ
 <div class="md">${raw(markdown(some.map(l => `- ${l}`).join('\n')))}</div><a class="rest" href="${at}/v/${enc(p.latest.number)}">${rest > 0 ? c.t(`ほか ${rest} 件の変更`, `${rest} more changes`) : c.t('この版を見る', 'See this version')}</a></section>`;
   // A picture that opens in the viewer (site.js); without scripts, the picture itself. "more" counts those not shown.
   // Never cut: the frame takes the picture's own shape when it is large, and small ones that would lose much are shown whole.
-  const shot = (i, kind, more = 0) => html`<a class="shot ${kind}${i.size && Math.abs(Math.log(i.size[0] / i.size[1] / 1.6)) > 0.25 ? ' whole' : ''}" data-view href="/media/${i.sha}"${kind === 'rest' ? raw(' hidden') : ''}${kind === 'lead' && i.size && raw(` style="aspect-ratio:${i.size[0]}/${i.size[1]}"`)}><img src="/media/${kind === 'lead' ? i.sha : i.small}" alt="${c.text(i, 'caption') || c.t(`${p.name} の画像`, `Picture of ${p.name}`)}" data-caption="${c.text(i, 'caption')}"${kind === 'lead' ? '' : raw(' loading="lazy"')}>${more > 0 && html`<span class="more-shots">+${more}</span>`}</a>`;
+  const shot = (i, kind, more = 0) => html`<a class="shot ${kind}${i.size && Math.abs(Math.log(i.size[0] / i.size[1] / 1.6)) > 0.25 ? ' whole' : ''}" data-view href="/media/${i.sha}"${kind === 'rest' ? raw(' hidden') : ''}${kind === 'lead' && i.size && (wide || !side) && raw(` style="aspect-ratio:${i.size[0]}/${i.size[1]}"`)}><img src="/media/${kind === 'lead' ? i.mid : i.small}" alt="${c.text(i, 'caption') || c.t(`${p.name} の画像`, `Picture of ${p.name}`)}" data-caption="${c.text(i, 'caption')}"${kind === 'lead' ? '' : raw(' loading="lazy"')}>${more > 0 && html`<span class="more-shots">+${more}</span>`}</a>`;
   const main = tab === 'versions' ? html`${only && html`<p class="crumb"><a href="${at}/versions">${c.t('すべてのバージョン', 'All versions')}</a> / v${only.number}</p>`}${shown.length ? shown.map(release) : html`<p class="empty">${c.t('まだ公開されていません。', 'Nothing has been released yet.')}</p>`}`
     : tab === 'images' ? html`<div class="pictures">${p.images.map(i => html`<figure>${shot(i, '')}${c.text(i, 'caption') && html`<figcaption>${c.text(i, 'caption')}</figcaption>`}</figure>`)}</div>`
-      : html`${p.images[0] && html`<div class="shots">${shot(p.images[0], 'lead')}${c.text(p.images[0], 'caption') && html`<p class="under">${c.text(p.images[0], 'caption')}</p>`}${p.images.length > 1 && html`<div class="strip">${p.images.slice(1).map((i, n) => shot(i, n < 4 ? '' : 'rest', n === 3 ? p.images.length - 5 : 0))}</div>`}</div>`}<div class="md">${about ? raw(about) : html`<p class="empty">${c.t('説明はまだありません。', 'No description yet.')}</p>`}</div>${news}${near.length > 0 && html`<section class="after" id="related"><h2>${c.t('関連する作品', 'Related')}</h2><ul class="near">${near.map(o => html`<li>${icon(o, 44)}<div><a href="${c.base}/p/${o.slug}">${o.name}</a><p>${c.text(o, 'summary')}</p></div></li>`)}</ul></section>`}`;
+      : html`${p.images[0] && html`<div class="shots${wide || !side ? '' : ' beside'}" style="--k:${side}"><div class="stand">${shot(p.images[0], 'lead')}${p.images.length > 1 && html`<div class="strip">${p.images.slice(1).map((i, n) => shot(i, n < 3 ? '' : 'rest', n === 2 ? p.images.length - 4 : 0))}</div>`}</div>${c.text(p.images[0], 'caption') && html`<p class="under">${c.text(p.images[0], 'caption')}</p>`}</div>`}<div class="md">${about ? raw(about) : html`<p class="empty">${c.t('説明はまだありません。', 'No description yet.')}</p>`}</div>${news}${near.length > 0 && html`<section class="after" id="related"><h2>${c.t('関連する作品', 'Related')}</h2><ul class="near">${near.map(o => html`<li>${icon(o, 44)}<div><a href="${c.base}/p/${o.slug}">${o.name}</a><p>${c.text(o, 'summary')}</p></div></li>`)}</ul></section>`}`;
 
   const body = html`${!p.published && html`<p class="notice">下書きです。自分にだけ見えています。</p>`}
 <div class="head">${icon(p, 80)}<div class="title"><h1>${p.name}</h1><p>${c.text(p, 'summary')}</p>
-${p.latest && html`<p class="meta"><span>${glyph('file')}v${p.latest.number}${channel(c, p.latest)}</span><span>${glyph('clock')}${ago(c, p.latest.date)}</span>${p.downloads > 0 && html`<span>${glyph('download')}${c.t(`${num(p.downloads)} ダウンロード`, `${num(p.downloads)} downloads`)}</span>`}</p>`}</div>
+${p.latest && html`<p class="meta"><span>${glyph('file')}v${p.latest.number}${channel(c, p.latest)}</span><span>${glyph('clock')}${ago(c, p.latest.date)}</span>${p.downloads > 0 && html`<span>${glyph('download')}${c.t(`${num(p.downloads)} ダウンロード`, `${num(p.downloads)} downloads`)}</span>`}${p.links[0] && html`<a href="${p.links[0].url}">${glyph('site')}${hostOf(p.links[0].url)}</a>`}</p>`}</div>
 <div class="do">${c.admin && html`<a class="button plain" href="/admin/p/${p.slug}">編集</a>`}${p.latest && html`<a class="button big" href="${at}/versions" data-open="get">${glyph('download')}${c.t('ダウンロード', 'Download')}</a>`}</div></div>
 <nav class="tabs">${link('about', at, c.t('説明', 'Overview'))}${link('versions', `${at}/versions`, c.t('バージョン', 'Versions'), p.versions.length)}${p.images.length > 0 && link('images', `${at}/images`, c.t('画像', 'Images'), p.images.length)}</nav>
 <div class="cols"><div class="main">${main}</div>
 <aside><section><h2>${c.t('対応環境', 'Compatibility')}</h2><dl><dt>Minecraft</dt><dd>${p.games.length ? formatRange(p.games, games) : '-'}</dd><dt>${runs(c, p)}</dt><dd>${names(p.loaders) || '-'}</dd></dl></section>
-${p.source_url && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links"><li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li><li><a href="${at}/feed.xml">${glyph('feed')}${c.t('更新を RSS で受け取る', 'Follow updates by RSS')}</a></li></ul></section>`}
+${(p.source_url || p.links.length > 0) && html`<section><h2>${c.t('リンク', 'Links')}</h2><ul class="links">${p.links.map(l => html`<li><a href="${l.url}">${glyph('site')}<span>${(c.lang === 'en' ? l.en || l.ja : l.ja || l.en)}<small>${hostOf(l.url)}</small></span></a></li>`)}
+${p.source_url && html`<li><a href="${p.source_url}${c.t('/blob/HEAD/README.ja.md', '#readme')}">${glyph('book')}${c.t('詳しい説明（README）', 'Full guide (README)')}</a></li><li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li>`}<li><a href="${at}/feed.xml">${glyph('feed')}${c.t('更新を RSS で受け取る', 'Follow updates by RSS')}</a></li></ul></section>`}
 <section><h2>${c.t('詳細', 'Details')}</h2><dl>${p.license && html`<dt>${c.t('ライセンス', 'License')}</dt><dd>${p.license}</dd>`}<dt>${c.t('カテゴリ', 'Category')}</dt><dd>${p.categories.map((k, i) => html`${i ? ', ' : ''}<a href="${c.base || '/'}?cat=${k}">${c.of(CATEGORIES[k])}</a>`)}</dd></dl></section>
-${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}${news && html`<li><a href="#changes">${c.t('最新版で変わったこと', 'What is new')}</a></li>`}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p)}`;
+${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}${news && html`<li><a href="#changes">${c.t('最新版で変わったこと', 'What is new')}</a></li>`}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p, parts.find(([, l]) => /^(はじめ方|Getting started|How to start|Setup|Start)/i.test(String(l)))?.[0])}`;
   const large = p.images[0]?.sha ?? c.card(projectCard(p, c.lang)), picture = large ?? p.icon;
   const image = picture && `/media/${picture}`, name = only ? `${p.name} ${only.number}` : p.name;
   const title = only ? name : tab === 'versions' ? c.t(`${name} のバージョン`, `${name} versions`) : tab === 'images' ? c.t(`${name} の画像`, `${name} pictures`) : [name, c.text(p, 'summary')].filter(Boolean).join(' - ');
@@ -241,8 +267,8 @@ ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次
 export const recent = (projects, n) => projects.flatMap(p => p.versions.filter(v => v.published && v.files.length).map(v => ({ p, v })))
   .sort((a, b) => b.v.date.localeCompare(a.v.date)).slice(0, n);
 
-/** The first few points of a changelog, one line each, and how many there are. */
-const points = (text, n = 3) => text.split('\n').filter(l => /^[-*] /.test(l)).slice(0, n).map(l => l.slice(2));
+/** The first few points of a changelog, wrapped lines joined, and how many there are. */
+export const points = (text, n = 3) => text.replace(/([^\x00-\x7f])\n {2,}(?=[^\x00-\x7f])/g, '$1').replace(/\n {2,}(?![-*] |\d)/g, ' ').split('\n').filter(l => /^[-*] /.test(l)).slice(0, n).map(l => l.slice(2));
 const count = text => text.match(/^[-*] /gm)?.length ?? 0;
 
 /** Works that name each other in their descriptions come first, then those that share a category. */

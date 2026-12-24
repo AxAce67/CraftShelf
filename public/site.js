@@ -147,7 +147,7 @@ const viewer = (() => {
   }
   return (imgs, first) => {
     if (!box) build();
-    list = imgs.map(i => ({ src: i.closest('a[data-view]')?.href ?? i.src, small: i.src, text: i.dataset.caption ?? i.alt, alt: i.alt }));
+    list = imgs.map(i => ({ src: i.closest('a[data-view]')?.href ?? i.dataset.full ?? i.src, small: i.src, text: i.dataset.caption ?? i.alt, alt: i.alt }));
     part('.reel').hidden = part('.back').hidden = part('.next').hidden = list.length < 2;
     part('.reel').replaceChildren(...list.map((p, n) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', p.text || `${n + 1}`); b.append(Object.assign(new Image(), { src: p.small, alt: '' })); return b; }));
     part('.stage img').removeAttribute('src');
@@ -166,3 +166,12 @@ document.addEventListener('click', e => {
   const all = shot ? [...document.querySelectorAll('a[data-view] img')] : [...e.target.closest('.md').querySelectorAll('img')].filter(plain);
   viewer(all, all.indexOf(shot ? shot.querySelector('img') : e.target));
 });
+
+/** Commands and settings in a box can be copied with one click. */
+for (const pre of document.querySelectorAll('.main .md pre')) {
+  if (/^</m.test(pre.textContent)) continue; // an example of a chat, not something to type
+  const en = document.documentElement.lang === 'en', b = Object.assign(document.createElement('button'), { type: 'button', className: 'copy', textContent: en ? 'Copy' : 'コピー' });
+  b.onclick = async () => { try { await navigator.clipboard.writeText(pre.querySelector('code').textContent); b.textContent = en ? 'Copied' : 'コピーしました'; } catch { b.textContent = en ? 'Not copied' : 'コピーできません'; } setTimeout(() => { b.textContent = en ? 'Copy' : 'コピー'; }, 1600); };
+  const box = Object.assign(document.createElement('div'), { className: 'codebox' });
+  pre.replaceWith(box); box.append(pre, b);
+}

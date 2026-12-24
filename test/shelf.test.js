@@ -312,3 +312,17 @@ test('The part of a picture shown in the list can be chosen', async () => {
   assert.match(await (await call('GET', '/?q=texts')).text(), /object-position:20% 80%;transform-origin:20% 80%;transform:scale\(2\)/);
   for (const bad of [{ x: 20, y: 80, zoom: 900 }, { x: '1%;color:red', y: 1, zoom: 100 }]) assert.equal((await set(bad)).status, 400);
 });
+
+test('A description is laid out for reading, and links lead to the work\'s own site', async () => {
+  const { dress } = await import('../src/views.js'), c = { mid: h => h === 'b'.repeat(64) ? 'c'.repeat(64) : h }, pic = x => `![x](/media/${x.repeat(64)})`;
+  const out = dress(c, markdown(`Intro\n\n${pic('a')}\n\n## One\n\n### A\n\n${pic('b')}\n\ntext\n\n## Two\n\n### B\n\n- b\n\n### C\n\n- c\n  - d\n\n## Three\n\nend`), 'a'.repeat(64));
+  assert.ok(!out.includes('a'.repeat(64)), 'the picture at the top is not repeated');
+  assert.match(out, /<section class="feat"><div><h3 id="a">A<\/h3><p>text<\/p><\/div><p><img src="\/media\/c{64}" data-full="\/media\/b{64}"/);
+  assert.match(out, /<div class="groups"><section><h3 id="b">B.*<\/ul><\/section><section><h3 id="c">C.*<\/section><\/div><h2 id="three">/);
+  assert.deepEqual((await import('../src/views.js')).points('- one\n  more\n  - inner\n- 二\n  つ'), ['one more', '二つ']);
+  const p = store.project('texts');
+  store.saveProject('texts', { ...p, links: [{ ja: '公式サイト', en: 'Website', url: 'https://texts.example/docs/' }, { url: '' }] });
+  const page = await (await call('GET', '/en/p/texts')).text();
+  assert.match(page, /<a href="https:\/\/texts\.example\/docs\/">.*Website<small>texts\.example\/docs<\/small>/);
+  assert.throws(() => store.saveProject('texts', { ...p, links: [{ ja: 'x', url: 'javascript:alert(1)' }] }), /https/);
+});

@@ -119,7 +119,8 @@ const settingsForm = v => html`<div class="two"><label>名前<input name="name" 
 <label>種類<select name="type">${Object.entries(TYPES).map(([k, l]) => html`<option value="${k}"${on(k === v.type, 'selected')}>${l[0]}</option>`)}</select></label>
 <label>ライセンス<input name="license" value="${v.license}"></label>
 <label>ソースコードの URL<input type="url" name="source_url" value="${v.source_url}"></label></div>
-<fieldset><legend>分類</legend>${Object.entries(CATEGORIES).map(([k, l]) => html`<label class="check"><input type="checkbox" name="categories" value="${k}"${on(v.categories.includes(k), 'checked')}>${l[0]}</label>`)}</fieldset>`;
+<fieldset><legend>分類</legend>${Object.entries(CATEGORIES).map(([k, l]) => html`<label class="check"><input type="checkbox" name="categories" value="${k}"${on(v.categories.includes(k), 'checked')}>${l[0]}</label>`)}</fieldset>
+<fieldset class="linkset"><legend>関連リンク（作品のページの横に出ます。使わない行は空のまま）</legend>${[...v.links ?? [], ...Array(6)].slice(0, Math.max(3, (v.links?.length ?? 0) + 1)).slice(0, 6).map(l => html`<div><input name="link_ja" value="${l?.ja}" maxlength="40" placeholder="公式サイト" aria-label="名前（日本語）"><input name="link_en" value="${l?.en}" maxlength="40" placeholder="Website" aria-label="名前（英語）"><input type="url" name="link_url" value="${l?.url}" placeholder="https://" aria-label="URL"></div>`)}</fieldset>`;
 
 export const settingsPage = (c, p) => work(c, p, 'settings', html`<form class="panel form" method="post" data-guard>${settingsForm(p)}${saveBar}</form>
 <form class="panel" method="post" action="/admin/p/${p.slug}/delete"><h2>作品を消す</h2><p>ファイルとダウンロード数もすべて消え、元に戻せません。隠すだけなら、概要の「下書きに戻す」を使ってください。</p><button class="button plain danger" data-confirm="${p.name} を完全に消しますか？ 元に戻せません。">作品を消す</button></form>`);

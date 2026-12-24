@@ -39,7 +39,7 @@ export const isRobot = h => {
 
 export function createApp(store, releases) {
   const tries = limiter(8, 15 * 60e3), counted = new Map();
-  const salt = randomBytes(16);
+  const salt = randomBytes(16), small = new Map();
 
   const ipOf = req => (config.ipHeader && String(req.headers[config.ipHeader] ?? '').split(',')[0].trim()) || req.socket.remoteAddress || '';
   const cookie = req => /(?:^|;\s*)shelf=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
@@ -100,7 +100,7 @@ export function createApp(store, releases) {
 
   const shape = p => ({
     slug: p.slug, name: p.name, type: p.type, categories: p.categories, summary: { ja: p.summary_ja, en: p.summary_en }, license: p.license,
-    url: `${config.url}/p/${p.slug}`, icon: p.icon && `${config.url}/media/${p.icon}`, source: p.source_url || null, downloads: p.downloads,
+    url: `${config.url}/p/${p.slug}`, icon: p.icon && `${config.url}/media/${p.icon}`, source: p.source_url || null, links: p.links, downloads: p.downloads,
     loaders: p.loaders, game_versions: p.games, updated: p.updated, latest: p.latest && shapeVersion(p, p.latest),
   });
   const shapeVersion = (p, v) => ({
@@ -195,12 +195,16 @@ export function createApp(store, releases) {
     }
     if (parts[0] === 'thumbs' && req.method === 'PUT') { // small copies of the pictures, made by card.js
       if (!store.wantThumbs().includes(parts[1])) throw new Bad('not found', 404);
-      const { hash, size } = await store.keep(req, 2 << 20);
+      const own = store.blobPath(parts[1]), full = fs.statSync(own).size, still = imageType(head(own)) !== 'image/gif'; // a copy of a GIF would not move
+      const { hash, size } = await store.keep(req, 4 << 20);
       if (!imageType(head(store.blobPath(hash)))) throw new Bad('a picture is needed');
-      store.setThumb(parts[1], size < fs.statSync(store.blobPath(parts[1])).size ? hash : parts[1]);
+      const copy = size < full && still ? hash : parts[1];
+      if (parts[2] === 'small') small.set(parts[1], copy); // kept once both have come
+      else if (small.has(parts[1])) { store.setThumb(parts[1], small.get(parts[1]), copy); small.delete(parts[1]); }
+      else throw new Bad('send the small one first');
       return json(res, { ok: true });
     }
-    const settings = f => ({ name: f.get('name'), slug: f.get('slug'), type: f.get('type'), license: f.get('license'), source_url: f.get('source_url'), categories: f.all('categories') });
+    const settings = f => ({ name: f.get('name'), slug: f.get('slug'), type: f.get('type'), license: f.get('license'), source_url: f.get('source_url'), categories: f.all('categories'), links: f.all('link_url').map((url, i) => ({ url, ja: f.all('link_ja')[i], en: f.all('link_en')[i] })) });
     if (parts[0] === 'new') return post ? go(res, `/admin/p/${store.saveProject(null, settings(await form(req)))}`) : page(res, admin.newPage(c));
     if (parts[0] !== 'p') return notFound(res, c);
     const p = store.project(parts[1], { drafts: true });
@@ -287,7 +291,7 @@ export function createApp(store, releases) {
       const url = new URL(req.url, 'http://x');
       let parts; try { parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { throw new Bad('bad address'); }
       const isAdmin = store.hasSession(cookie(req)), lang = parts[0] === 'en' ? 'en' : 'ja';
-      c = views.context({ lang, admin: isAdmin, url, works: () => store.projects(), theme: /(?:^|;\s*)theme=(light|dark)(?:;|$)/.exec(req.headers.cookie ?? '')?.[1], card: (card = siteCard(store.projects(), lang)) => store.card(card.key) });
+      c = views.context({ lang, admin: isAdmin, url, works: () => store.projects(), mid: store.mid, theme: /(?:^|;\s*)theme=(light|dark)(?:;|$)/.exec(req.headers.cookie ?? '')?.[1], card: (card = siteCard(store.projects(), lang)) => store.card(card.key) });
       if (lang === 'en') parts.shift();
       const reading = req.method === 'GET' || req.method === 'HEAD';
       if (parts[0] === 'api' && parts[1] === 'v1') { isApi = true; return await api(req, res, parts.slice(2), url); }
