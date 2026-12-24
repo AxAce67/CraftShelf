@@ -152,7 +152,7 @@ label{display:block;font-size:13px;font-weight:500}label input,label select,labe
 .md p,.md ul,.md ol,.md pre,.md blockquote,.md .scroll{margin:0 0 14px}
 .md ul,.md ol{padding-left:22px;list-style:disc}.md ol{list-style:decimal}.md li{margin:4px 0}.md li::marker{color:var(--faint)}.md li>ul,.md li>ol{margin:2px 0}
 .feat{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:8px 28px;align-items:start;margin:0 0 30px}.feat>div>:last-child{margin-bottom:0}.feat>div>h3{margin-top:0}.feat>p{margin:3px 0 0}.feat img{display:block;width:100%}.scroll+.feat,.md p+.feat{margin-top:28px}
-.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 36px;margin:0 0 14px}.groups h3{margin:0 0 4px}.groups ul{margin:0;padding-left:18px}
+.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:34px 40px;margin:0 0 14px}.groups h3{margin:0 0 12px;padding-bottom:9px;border-bottom:1px solid var(--edge);font-size:16.5px}.groups ul{margin:0;padding-left:18px}
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 14px}.pair p{margin:0}.pair img{display:block;width:100%}
 .codebox{position:relative}.codebox pre{padding-right:96px}.copy{position:absolute;right:8px;top:8px;height:28px;padding:0 10px;border:1px solid var(--edge);border-radius:6px;background:var(--bg);color:var(--soft);font-size:12.5px;cursor:pointer}.copy:hover{color:var(--ink)}
 .md a{color:var(--accent)}.md a:hover{text-decoration:underline}.md img{max-width:100%;max-height:440px;border:1px solid var(--line);border-radius:8px}
