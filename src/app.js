@@ -312,6 +312,8 @@ export function createApp(store, releases) {
         return send(res, 200, imageType(data) ?? 'application/octet-stream', data, { 'cache-control': 'public, max-age=31536000, immutable' });
       }
       if (parts[0] === 'files' && parts.length === 4 && download(req, res, parts[1], parts[2], parts[3], isAdmin)) return;
+      // Search engines ask for this address before they read any page.
+      if (url.pathname === '/favicon.ico') return send(res, 200, 'image/x-icon', fs.readFileSync(path.join(ASSETS, 'favicon.ico')), { 'cache-control': 'public, max-age=86400' });
       if (url.pathname === '/robots.txt') return send(res, 200, 'text/plain; charset=utf-8', `User-agent: *\nDisallow: /admin\nDisallow: /files/\nDisallow: /api/\n\nSitemap: ${config.url}/sitemap.xml\n`);
       if (url.pathname === '/sitemap.xml') return send(res, 200, 'application/xml; charset=utf-8', String(views.sitemap(store.projects())));
       if (parts[0] === 'health') return send(res, 200, 'text/plain', 'ok');

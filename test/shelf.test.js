@@ -161,6 +161,7 @@ test('Shared links carry a picture, and search engines get a list of pages', asy
   const map = await (await call('GET', '/sitemap.xml')).text();
   assert.ok(map.includes('/p/demo<') && !map.includes('hidden'));
   assert.match(await (await call('GET', '/robots.txt')).text(), /Disallow: \/admin/);
+  assert.equal((await call('GET', '/favicon.ico')).headers.get('content-type'), 'image/x-icon');
 });
 
 test('Search engines get what a work does, runs on and costs, and each work has its own feed', async () => {
