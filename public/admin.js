@@ -26,7 +26,7 @@ for (const zone of document.querySelectorAll('.drop')) {
   zone.ondragleave = () => zone.classList.remove('over');
   zone.ondrop = e => { e.preventDefault(); zone.classList.remove('over'); send(e.dataTransfer.files, url); };
 }
-for (const zone of document.querySelectorAll('[data-find]')) zone.oninput = () => { const q = zone.value.trim().toLowerCase(); for (const r of document.querySelectorAll('#works tbody tr')) r.hidden = !r.dataset.name.toLowerCase().includes(q); };
+for (const zone of document.querySelectorAll('[data-find]')) zone.oninput = () => { const q = zone.value.trim().toLowerCase(); for (const r of document.querySelectorAll('#works tbody tr, #support tbody tr')) r.hidden = !r.dataset.name.toLowerCase().includes(q); };
 for (const b of document.querySelectorAll('[data-pick]')) b.onclick = () => {
   const i = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: b.dataset.pick === 'image' });
   i.onchange = () => send(i.files, `/admin/p/${b.dataset.slug}/${b.dataset.pick}`);
@@ -51,7 +51,7 @@ document.addEventListener('submit', async e => {
     const r = await fetch(e.target.action, { method: 'POST' });
     if (!r.ok) throw new Error();
     const now = new DOMParser().parseFromString(await r.text(), 'text/html');
-    for (const id of ['releases', 'todo', 'works']) document.getElementById(id).replaceWith(now.getElementById(id));
+    for (const id of ['releases', 'todo', 'works', 'support']) document.getElementById(id).replaceWith(now.getElementById(id));
     const { added, texts, waiting, failed } = document.getElementById('releases').dataset;
     toast(added ? `${added} を追加しました` : texts ? `${texts} の説明文を新しくしました` : failed ? '取り込めなかったものがあります' : waiting ? `${waiting} は 5 分ほどで追加します` : '新しいものはありませんでした', !added && !texts && !!failed);
   } catch { b.disabled = false; b.textContent = '今すぐ確認'; toast('確認できませんでした。もう一度試してください', true); }

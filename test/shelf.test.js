@@ -15,6 +15,7 @@ const { checkLogin, setLogin } = await import('../src/auth.js');
 const { formatRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
 const { markdown } = await import('../src/markdown.js');
+const { groups, support } = await import('../src/support.js');
 const { openStore } = await import('../src/store.js');
 const { changelogOf, releaseWatcher, splitNotes, supports } = await import('../src/releases.js');
 
@@ -48,6 +49,18 @@ test('Minecraft versions read and write as ranges', () => {
   assert.equal(formatRange(['1.20.6', '26.3', '26.2']), '1.20.6, 26.2–26.3');
   assert.throws(() => parseRange('1.21.8-9.9'), RangeError);
   assert.throws(() => parseRange('<script>'), RangeError);
+});
+
+test('Works show what their newest version runs on, one row for each group of servers', () => {
+  const file = (loaders, ...games) => ({ loaders, games });
+  assert.deepEqual(groups([file(['paper', 'purpur'], '1.21.1', '26.3'), file(['fabric'], '1.21.1'), file(['fabric'], '26.3'), file(['neoforge'], '26.3')]),
+    [[['paper', 'purpur', 'fabric'], ['1.21.1', '26.3']], [['neoforge'], ['26.3']]]);
+  const games = ['1.20.6', '1.21', '1.21.1', '26.3', '26.4'], work = (name, ...files) => ({ name, slug: name, latest: { number: '1.0', files } });
+  const page = String(support([work('a', file(['paper'], '1.21', '1.21.1', '26.4')), { name: 'none', slug: 'none', latest: null }], games));
+  assert.ok(!page.includes('1.20.6') && !page.includes('none'));
+  assert.match(page, /colspan="2" class="first"><a href="\/admin\/p\/a\/v\/1\.0" title="a 1\.0: 1\.21–1\.21\.1"/);
+  assert.match(page, /対応<\/td><\/tr>/);
+  assert.ok(!page.includes("class=\"more\""));
 });
 
 test('Markdown never lets HTML or script links through', () => {

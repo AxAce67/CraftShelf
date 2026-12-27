@@ -3,6 +3,7 @@ import { config } from './config.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
 import { html, raw } from './html.js';
 import { markdown } from './markdown.js';
+import { support } from './support.js';
 import { cover, day, enc, icon, layout, script, size } from './views.js';
 
 const stamp = iso => new Date(Date.parse(iso) + 9 * 3600e3).toISOString().slice(0, 16).replaceAll('-', '/').replace('T', ' ');
@@ -59,7 +60,7 @@ function chart(days) {
 const total = (days, n) => days.slice(-n).reduce((s, d) => s + d.n, 0);
 const figures = list => html`<dl class="figures">${list.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>`;
 
-export const homePage = (c, projects, recent, releases, days, isImage) => {
+export const homePage = (c, projects, games, recent, releases, days, isImage) => {
   const todo = projects.filter(p => p.published).map(p => [p, gaps(p, isImage)]).filter(([, g]) => g.length);
   return page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/account">ログイン情報</a><a class="button plain" href="/admin/tokens">API の鍵</a>
 <form method="post" action="/admin/logout"><button class="button plain">ログアウト</button></form><a class="button" href="/admin/new">作品を追加</a></div></div>
@@ -69,7 +70,8 @@ ${releases && releaseBar(releases)}
 <div class="bar list-bar"><h2>作品 <span class="n">${projects.length}</span></h2><input type="search" data-find placeholder="作品を絞り込む" aria-label="作品を絞り込む"></div>
 <div class="scroll" id="works"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th>説明文</th><th class="n">7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
 ${projects.map(p => html`<tr data-name="${p.name} ${p.slug}"><td><a class="named" href="/admin/p/${p.slug}">${icon(p, 24)}${p.name}</a></td><td>${p.published ? '公開中' : html`<span class="badge draft">下書き</span>`}</td>
-<td>${p.latest ? html`${p.latest.number}<small class="when">${day(p.latest.date)}</small>` : html`<small>なし</small>`}</td><td>${fromGithub(p) ? 'GitHub から' : 'ここで書く'}</td><td class="n">${recent(p.id, 7)}</td><td class="n">${recent(p.id, 30)}</td><td class="n">${p.downloads}</td></tr>`)}</tbody></table></div>`);
+<td>${p.latest ? html`${p.latest.number}<small class="when">${day(p.latest.date)}</small>` : html`<small>なし</small>`}</td><td>${fromGithub(p) ? 'GitHub から' : 'ここで書く'}</td><td class="n">${recent(p.id, 7)}</td><td class="n">${recent(p.id, 30)}</td><td class="n">${p.downloads}</td></tr>`)}</tbody></table></div>
+${support(projects, games)}`);
 };
 
 const editor = (name, label, value, rows, locked) => html`<label class="edit">${label}<textarea name="${name}" rows="${rows}" data-preview${on(locked, 'readonly')}>${value}</textarea></label>`;

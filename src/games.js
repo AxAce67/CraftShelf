@@ -33,15 +33,21 @@ export function allVersions(extra = []) {
   return [...new Set([...KNOWN, ...extra])].sort(compareVersions);
 }
 
-/** "1.21.8–26.3" for a run without gaps; runs are joined with a comma. */
-export function formatRange(versions, all = allVersions(versions)) {
+/** Where the versions are in `all`, as runs without gaps: [[first, last], …]. */
+export function runsOf(versions, all) {
   const at = [...new Set(versions)].map(v => all.indexOf(v)).filter(i => i >= 0).sort((a, b) => a - b);
   const runs = [];
   for (const i of at) {
     const last = runs.at(-1);
     if (last && last[1] === i - 1) last[1] = i; else runs.push([i, i]);
   }
-  return runs.map(([a, b]) => a === b ? all[a] : `${all[a]}–${all[b]}`).join(', ');
+  return runs;
+}
+const runText = ([a, b], all) => a === b ? all[a] : `${all[a]}–${all[b]}`;
+
+/** "1.21.8–26.3" for a run without gaps; runs are joined with a comma. */
+export function formatRange(versions, all = allVersions(versions)) {
+  return runsOf(versions, all).map(r => runText(r, all)).join(', ');
 }
 
 /** Reads "1.21.8-26.3, 1.20.6" into a list. Throws on anything it does not know. */

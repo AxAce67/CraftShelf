@@ -165,7 +165,7 @@ export function createApp(store, releases) {
       return go(res, '/admin');
     }
     if (!c.admin) { if (req.method === 'PUT') throw new Bad('ログインし直してください', 401); return go(res, '/admin/login'); }
-    if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.recentDownloads, releases?.status, store.dailyDownloads(null, 30), store.isImage));
+    if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.allGames(), store.recentDownloads, releases?.status, store.dailyDownloads(null, 30), store.isImage));
     if (parts[0] === 'logout' && post) { store.endSession(cookie(req)); res.setHeader('set-cookie', 'shelf=; Path=/; Max-Age=0'); return go(res, '/'); }
     if (parts[0] === 'account') {
       if (!post) return page(res, admin.accountPage(c, ownerEmail(), { saved: url.searchParams.has('saved') }));
