@@ -12,7 +12,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
 process.env.DATA_DIR = dir;
 const { createApp, isRobot } = await import('../src/app.js');
 const { checkLogin, setLogin } = await import('../src/auth.js');
-const { formatRange, parseRange } = await import('../src/games.js');
+const { formatRange, modRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
 const { markdown } = await import('../src/markdown.js');
 const { groups, support } = await import('../src/support.js');
@@ -51,6 +51,14 @@ test('Minecraft versions read and write as ranges', () => {
   assert.throws(() => parseRange('<script>'), RangeError);
 });
 
+test('A mod says which Minecraft versions it runs on', () => {
+  const all = ['1.21.5', '1.21.6', '1.21.7', '1.21.8', '1.21.11', '26.3', '26.4', '26.4.1'];
+  for (const [says, games] of [['1.21.8', ['1.21.8']], ['~26.4', ['26.4', '26.4.1']], ['>=1.21.6 <=1.21.8', ['1.21.6', '1.21.7', '1.21.8']], [['1.21.5', '26.3'], ['1.21.5', '26.3']],
+    ['[1.21.6,1.21.8]', ['1.21.6', '1.21.7', '1.21.8']], ['[26.4,26.4.1)', ['26.4']], ['[26.3]', ['26.3']], ['>=1.21', []], ['[26.1,)', []], ['*', []], [undefined, []]]) assert.deepEqual(modRange(says, all), games, String(says));
+  assert.deepEqual(inspectJar(zip('fabric.mod.json', '{"name":"Demo","version":"1.0+1.21.8","depends":{"minecraft":">=1.21.6 <=1.21.8"}}')).games, ['1.21.6', '1.21.7', '1.21.8']);
+  assert.deepEqual(inspectJar(zip('META-INF/neoforge.mods.toml', '[[mods]]\ndisplayName="Demo"\nversion="1.0"\n[[dependencies.demo]]\nmodId="neoforge"\nversionRange="[21.8,)"\n[[dependencies.demo]]\nmodId="minecraft"\nversionRange="[1.21.8,1.21.9)"\n')).games, ['1.21.8']);
+});
+
 test('Works show what their newest version runs on, one row for each group of servers', () => {
   const file = (loaders, ...games) => ({ loaders, games });
   assert.deepEqual(groups([file(['paper', 'purpur'], '1.21.1', '26.3'), file(['fabric'], '1.21.1'), file(['fabric'], '26.3'), file(['neoforge'], '26.3')]),
@@ -59,6 +67,7 @@ test('Works show what their newest version runs on, one row for each group of se
   const page = String(support([work('a', file(['paper'], '1.21', '1.21.1', '26.4')), { name: 'none', slug: 'none', latest: null }], games));
   assert.ok(!page.includes('1.20.6') && !page.includes('none'));
   assert.match(page, /colspan="2" class="first"><a href="\/admin\/p\/a\/v\/1\.0" title="a 1\.0: 1\.21–1\.21\.1"/);
+  assert.match(String(support([work('a', file(['paper'], '26.3'))], games)), /最新の 26\.4 [^]*まだ<\/td><\/tr>/);
   assert.match(page, /対応<\/td><\/tr>/);
   assert.ok(!page.includes("class=\"more\""));
 });
@@ -75,7 +84,7 @@ test('Markdown never lets HTML or script links through', () => {
 });
 
 test('A jar tells its version and server', () => {
-  assert.deepEqual(inspectJar(jar('1.2.3')), { name: 'Demo', version: '1.2.3', loaders: ['paper', 'purpur'], oldest: '1.21.8' });
+  assert.deepEqual(inspectJar(jar('1.2.3')), { name: 'Demo', version: '1.2.3', loaders: ['paper', 'purpur'], oldest: '1.21.8', games: [] });
   assert.deepEqual(inspectJar(Buffer.from('not a zip')).loaders, []);
 });
 

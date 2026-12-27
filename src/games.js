@@ -1,6 +1,6 @@
 // Minecraft versions, server types and how both are shown.
 const KNOWN = ('1.18.2 1.19 1.19.1 1.19.2 1.19.3 1.19.4 1.20 1.20.1 1.20.2 1.20.3 1.20.4 1.20.5 1.20.6 ' +
-  '1.21 1.21.1 1.21.2 1.21.3 1.21.4 1.21.5 1.21.6 1.21.7 1.21.8 1.21.9 1.21.10 1.21.11 26.1 26.1.1 26.1.2 26.2 26.3').split(' ');
+  '1.21 1.21.1 1.21.2 1.21.3 1.21.4 1.21.5 1.21.6 1.21.7 1.21.8 1.21.9 1.21.10 1.21.11 26.1 26.1.1 26.1.2 26.2 26.3 26.4 26.4.1').split(' ');
 
 export const LOADERS = {
   paper: 'Paper', purpur: 'Purpur', folia: 'Folia', spigot: 'Spigot', velocity: 'Velocity',
@@ -48,6 +48,28 @@ const runText = ([a, b], all) => a === b ? all[a] : `${all[a]}–${all[b]}`;
 /** "1.21.8–26.3" for a run without gaps; runs are joined with a comma. */
 export function formatRange(versions, all = allVersions(versions)) {
   return runsOf(versions, all).map(r => runText(r, all)).join(', ');
+}
+
+/**
+ * The versions a mod says it runs on, out of `all`: Fabric's "1.21.8", "~26.4" or ">=1.21.6 <=1.21.8" (a list: any of
+ * them) and NeoForge's "[1.21.6,1.21.8]". Empty when there is no upper end, since nobody has tried what comes later.
+ */
+export function modRange(says, all = allVersions()) {
+  const ends = text => {
+    const m = /^([[(])\s*([\d.]*)\s*(,?)\s*([\d.]*)\s*([\])])$/.exec(text);
+    if (m) return m[3] ? [[m[1] === '[' ? '>=' : '>', m[2]], [m[5] === ']' ? '<=' : '<', m[4]]].filter(([, v]) => v) : [['=', m[2]]];
+    return text.split(/\s+/).flatMap(part => {
+      const [, how, v] = /^(>=|<=|>|<|=|~|)(\d+(?:\.\d+)+)$/.exec(part) ?? [];
+      if (!v) return [['?', '']];
+      if (how !== '~') return [[how || '=', v]];
+      const [a, b] = v.split('.').map(Number);
+      return [['>=', v], ['<', `${a}.${b + 1}`]];
+    });
+  };
+  const fits = { '=': d => d === 0, '>=': d => d >= 0, '<=': d => d <= 0, '>': d => d > 0, '<': d => d < 0 };
+  const any = [says ?? []].flat().map(t => ends(String(t).trim()));
+  if (any.some(l => l.some(([how]) => !fits[how]) || !l.some(([how]) => '=<='.includes(how)))) return [];
+  return all.filter(v => any.some(l => l.every(([how, end]) => fits[how](compareVersions(v, end)))));
 }
 
 /** Reads "1.21.8-26.3, 1.20.6" into a list. Throws on anything it does not know. */

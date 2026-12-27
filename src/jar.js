@@ -1,5 +1,6 @@
 // Looks inside an uploaded jar to fill in the version, the server types and the oldest Minecraft it runs on.
 import { inflateRawSync } from 'node:zlib';
+import { modRange } from './games.js';
 
 /** Reads the named small files of a zip. Returns {} when it is not a zip. */
 export function readZip(buf, wanted) {
@@ -25,7 +26,7 @@ const yaml = (text, key) => new RegExp(`^${key}:\\s*['"]?([^'"#\\r\\n]+?)['"]?\\
 const json = text => { try { return JSON.parse(text); } catch { return {}; } };
 
 export function inspectJar(buf) {
-  const info = { name: null, version: null, loaders: [], oldest: null };
+  const info = { name: null, version: null, loaders: [], oldest: null, games: [] };
   let z;
   try {
     z = readZip(buf, ['plugin.yml', 'paper-plugin.yml', 'velocity-plugin.json', 'fabric.mod.json', 'META-INF/neoforge.mods.toml', 'META-INF/mods.toml', 'pack.mcmeta']);
@@ -41,11 +42,14 @@ export function inspectJar(buf) {
   if (z['fabric.mod.json']) {
     const f = json(z['fabric.mod.json']), mc = [f.depends?.minecraft].flat()[0];
     take(f.name ?? f.id, f.version, ['fabric'], /\d+\.\d+(\.\d+)?/.exec(mc ?? '')?.[0]);
+    info.games = modRange(f.depends?.minecraft);
   }
   const toml = z['META-INF/neoforge.mods.toml'] ?? z['META-INF/mods.toml'];
   if (toml) {
     const get = k => new RegExp(`^\\s*${k}\\s*=\\s*"([^"]+)"`, 'm').exec(toml)?.[1];
     take(get('displayName'), get('version'), [z['META-INF/neoforge.mods.toml'] ? 'neoforge' : 'forge']);
+    const mc = toml.split(/^\s*\[\[/m).find(part => /^\s*modId\s*=\s*"minecraft"/m.test(part));
+    info.games = modRange(/^\s*versionRange\s*=\s*"([^"]+)"/m.exec(mc ?? '')?.[1]);
   }
   if (!info.loaders.length && z['pack.mcmeta']) info.loaders.push('minecraft');
   return info;

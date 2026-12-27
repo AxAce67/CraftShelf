@@ -34,7 +34,7 @@ export function supports(name, info, files) {
   const before = files.find(f => stem(f.name) === stem(name)) ?? files.find(f => f.loaders.some(l => info.loaders.includes(l)));
   const loaders = before && before.loaders.some(l => info.loaders.includes(l)) ? before.loaders : info.loaders;
   const only = /\+(?:mc)?(\d+\.\d+(?:\.\d+)?)\.jar$/.exec(name)?.[1]; // built for a single Minecraft version
-  const games = only ? [only] : before ? before.games.filter(g => !info.oldest || compareVersions(g, info.oldest) >= 0) : [];
+  const games = info.games?.length ? info.games : only ? [only] : before ? before.games.filter(g => !info.oldest || compareVersions(g, info.oldest) >= 0) : [];
   return { loaders, games };
 }
 

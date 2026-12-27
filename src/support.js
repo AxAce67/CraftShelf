@@ -19,7 +19,7 @@ const family = v => v.split('.').slice(0, 2).join('.');
 export function support(projects, games) {
   const works = projects.filter(p => p.latest), used = new Set(works.flatMap(p => p.latest.files.flatMap(f => f.games)));
   if (!used.size) return html`<section id="support"></section>`;
-  const all = games.slice(games.findIndex(v => used.has(v)), games.findLastIndex(v => used.has(v)) + 1), newest = all.at(-1);
+  const all = games.slice(games.findIndex(v => used.has(v))), newest = all.at(-1);
   const heads = [];
   for (const v of all) if (heads.at(-1)?.[0] === family(v)) heads.at(-1)[1]++; else heads.push([family(v), 1]);
   const first = i => i === 0 || family(all[i]) !== family(all[i - 1]);

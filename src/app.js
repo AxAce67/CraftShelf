@@ -89,7 +89,7 @@ export function createApp(store, releases) {
     const all = store.allGames();
     // Same server type in an earlier version: most likely the same Minecraft versions too.
     const before = p.versions.flatMap(v => v.files).find(f => f.loaders.some(x => l.includes(x)));
-    const g = games ? parseRange(games, all) : before && !/\+\d/.test(name) ? before.games : info.oldest ? all.filter(v => compareVersions(v, info.oldest) >= 0) : all.slice(-1);
+    const g = games ? parseRange(games, all) : info.games?.length ? info.games : before && !/\+\d/.test(name) ? before.games : info.oldest ? all.filter(v => compareVersions(v, info.oldest) >= 0) : all.slice(-1);
     return store.tx(() => {
       const existing = p.versions.find(v => v.number === number);
       if (existing?.published && !existing.files.some(f => f.name === name && f.sha256 === kept.hash) && existing.files.some(f => f.name === name)) throw new Bad('この版にはもう同じ名前のファイルがあります', 409);
