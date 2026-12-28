@@ -107,7 +107,7 @@ function footer(c) {
   return html`<footer><div class="wrap"><nav aria-label="${c.t('フッター', 'Footer')}">
 ${column(c.t('プラグイン', 'Plugins'), works.slice(0, 6).map(p => [`${c.base}/p/${p.slug}`, p.name]))}
 ${column(c.t('動かす環境', 'Runs on'), servers.map(k => [`${home}?on=${k}`, LOADERS[k]]))}
-${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS'], [`${c.base}/about`, c.t('このサイトについて', 'About')], [`${c.base}/about#privacy`, c.t('プライバシー', 'Privacy')]])}
+${column(c.t('サイト', 'Site'), [[home, c.t('一覧', 'Browse')], [`${c.base}/updates`, c.t('更新情報', 'Updates')], [`${c.base}/feed.xml`, 'RSS'], [`${c.base}/about`, c.t('このサイトについて', 'About')], ...(config.status ? [[`${c.base}/status`, c.t('稼働状況', 'Status')]] : []), [`${c.base}/about#privacy`, c.t('プライバシー', 'Privacy')]])}
 ${column(c.t('リンク', 'Links'), [[config.home, new URL(config.home).host], [`https://github.com/${config.github}`, 'GitHub']])}
 </nav><div class="legal"><a href="${config.home}">© ${config.author}</a><small>${c.t('Minecraft の公式サービスではありません。Mojang や Microsoft の承認も受けていません。', 'Not an official Minecraft service. Not approved by or associated with Mojang or Microsoft.')}</small></div>
 <div class="giant" aria-hidden="true"><img src="${asset('mark.svg')}" alt=""><span style="--word:url(${asset('wordmark.svg')})"></span></div></div></footer>`;
@@ -313,7 +313,7 @@ ${list.map(({ p, v }) => { const u = `${config.url}${c.base}/p/${p.slug}/v/${enc
 /** Every public page, for search engines. */
 export function sitemap(projects) {
   const newest = recent(projects, 1)[0]?.v.date;
-  const pages = [['/', newest], ['/updates', newest], ['/about', UPDATED], ...projects.flatMap(p => [[`/p/${p.slug}`, p.updated], [`/p/${p.slug}/versions`, p.latest?.date]])];
+  const pages = [['/', newest], ['/updates', newest], ['/about', UPDATED], ...(config.status ? [['/status']] : []), ...projects.flatMap(p => [[`/p/${p.slug}`, p.updated], [`/p/${p.slug}/versions`, p.latest?.date]])];
   const url = (lang, u) => config.url + (lang === 'en' ? `/en${u === '/' ? '' : u}` : u);
   return html`<?xml version="1.0" encoding="utf-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${pages.flatMap(([u, date]) => ['ja', 'en'].map(lang => html`<url><loc>${url(lang, u)}</loc>${date && html`<lastmod>${date}</lastmod>`}${['ja', 'en'].map(l => html`<xhtml:link rel="alternate" hreflang="${l}" href="${url(l, u)}"/>`)}</url>`))}</urlset>`;

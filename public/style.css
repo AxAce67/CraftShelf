@@ -191,6 +191,16 @@ legend{padding:0;margin-bottom:2px;font-size:13px;font-weight:500}
 .chart figcaption{display:flex;justify-content:space-between;font-size:11.5px;color:var(--faint)}
 .todo{display:grid;gap:12px;max-height:230px;overflow-y:auto;scrollbar-width:thin}.todo li{display:flex;gap:10px}.todo strong{display:block;font-weight:600}.todo a{display:block;font-size:13px;color:var(--accent)}.todo a:hover{text-decoration:underline}.todo.plain{gap:6px}.split .panel>p{color:var(--soft)}
 .list-bar h2{font-size:16px}.list-bar input{max-width:240px}
+/* Status */
+.status{--up:light-dark(#2f9e68,#3fae78);--care:light-dark(#6679cc,#8494dd);--shaky:light-dark(#d99a1c,#e0ac3f);--down:light-dark(#c62f3c,#e25560);--none:light-dark(#e1e1e5,#33333a)}
+.overall{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 16px;padding:14px 16px;border:1px solid var(--line);border-radius:8px}.overall .cond{gap:10px;font-size:16px;font-weight:600}.overall small{font-size:12.5px;color:var(--soft)}
+.status ul{margin:24px 0 14px}.status li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 16px;padding:18px 0;border-top:1px solid var(--line)}.status li:last-child{border-bottom:1px solid var(--line)}.status h2{font-size:15px}.status li small{font-size:13px;color:var(--soft)}
+.now{display:flex;align-items:baseline;gap:14px;font-size:13.5px;color:var(--soft);font-variant-numeric:tabular-nums}.cond{display:inline-flex;align-items:center;gap:6px;color:var(--ink)}.cond::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--none)}
+.cond.up::before,.days .up{background:var(--up)}.cond.maintenance::before,.days .maintenance{background:var(--care)}.cond.degraded::before,.days .degraded{background:var(--shaky)}.cond.down::before,.days .down{background:var(--down)}
+.days{display:flex;gap:3px;width:100%;height:30px}.days i{position:relative;flex:1;display:flex;flex-direction:column;border-radius:3px;background:var(--none)}.days b{flex:1 0 3px;min-height:0}.days b:first-child{border-radius:3px 3px 0 0}.days b:last-child{border-radius:0 0 3px 3px}.days b:only-child{border-radius:3px}
+.days i:hover::after{content:attr(data-tip);position:absolute;z-index:2;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);padding:4px 8px;border:1px solid var(--edge);border-radius:6px;background:var(--over);color:var(--ink);font-size:12px;font-style:normal;line-height:1.4;white-space:nowrap}.days i:nth-child(-n+6):hover::after{left:0;transform:none}.days i:nth-last-child(-n+6):hover::after{left:auto;right:0;transform:none}
+.ends{display:flex;justify-content:space-between;width:100%;margin-top:-4px;font-size:11.5px;color:var(--faint)}.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12.5px}.legend .cond{color:var(--soft)}.foot{margin-top:18px;font-size:13px;color:var(--soft)}.foot a{color:var(--accent)}.foot a:hover{text-decoration:underline}
+
 /* Supported Minecraft versions */
 #support{margin-top:40px}#support h2{font-size:16px}#support>p{margin-bottom:12px;color:var(--soft);font-size:13px}
 #support table{min-width:1000px;table-layout:fixed;border-collapse:separate;border-spacing:0}#support .name{width:184px}#support .last{width:56px}#support thead .lone{font-size:10.5px;letter-spacing:-.02em}

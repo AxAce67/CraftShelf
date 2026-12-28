@@ -56,6 +56,7 @@ docker exec -it <コンテナ> node scripts/password.js
 | `HOST` / `PORT` | 待ち受ける場所 | `127.0.0.1` / `8200` |
 | `DATA_DIR` | データを置く場所 | `data/` |
 | `CLIENT_IP_HEADER` | プロキシの後ろで、見た人のアドレスが入るヘッダー（Cloudflare なら `cf-connecting-ip`） | なし |
+| `STATUS_URL` | 稼働状況のページが記録を読む [Kener](https://kener.ing) のアドレス。空ならページを出さない | `https://status.aki.sh` |
 | `RELEASE_CHECK_MINUTES` | GitHub の新しいリリースを確認する間隔（分）。`0` で確認しない | `30` |
 | `MAX_UPLOAD_MB` | 送れるファイルの大きさ | `200` |
 
@@ -67,6 +68,7 @@ docker exec -it <コンテナ> node scripts/password.js
 | `src/store.js` | データベース（SQLite）とファイルの保管 |
 | `src/views.js` / `src/admin.js` | 公開ページ / 管理画面 |
 | `src/cards.js` / `public/card.js` | URL を共有したときの画像。持ち主が管理画面を開いたとき、足りないものをブラウザで描いて保存する |
+| `src/status.js` | 稼働状況のページ。確認は別のサーバーの Kener が `/`、`/health/files`、`/health/releases` に対して行う |
 | `src/jar.js` | jar の中から番号と対応サーバーを読む |
 | `src/markdown.js` | 説明文の表示（HTML は動かさず、文字として出す） |
 | `scripts/import.js` | 隣のフォルダのプラグインを取り込む |

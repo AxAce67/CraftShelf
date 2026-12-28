@@ -17,6 +17,8 @@ const { formatRange, modRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
 const { markdown } = await import('../src/markdown.js');
 const { groups, support } = await import('../src/support.js');
+const { report, statusPage, statusSource } = await import('../src/status.js');
+const { context } = await import('../src/views.js');
 const { openStore } = await import('../src/store.js');
 const { changelogOf, releaseWatcher, splitNotes, supports } = await import('../src/releases.js');
 
@@ -358,4 +360,32 @@ test('A description is laid out for reading, and links lead to the work\'s own s
   const page = await (await call('GET', '/en/p/texts')).text();
   assert.match(page, /<a href="https:\/\/texts\.example\/docs\/">.*Website<small>texts\.example\/docs<\/small>/);
   assert.throws(() => store.saveProject('texts', { ...p, links: [{ ja: 'x', url: 'javascript:alert(1)' }] }), /https/);
+});
+
+test('The status page shows the checks, and says so when there are none', async () => {
+  const bar = { currentStatus: 'UP', uptime: '99.5', uptimeData: [{ ts: 1798297200, countOfUp: 1430, countOfDown: 10, countOfDegraded: 0, countOfMaintenance: 0 }] };
+  let calls = 0, answer = () => ({ ok: true, json: async () => ({ data: { 'shelf-site': bar, 'shelf-files': { ...bar, currentStatus: 'DOWN' } } }) });
+  const read = statusSource(async url => { calls++; assert.match(url, /tags=shelf-site,shelf-files,shelf-releases$/); return answer(); });
+  const [now] = await Promise.all([read(), read()]);
+  assert.equal(calls, 1);
+  assert.deepEqual(now.parts.map(p => p.state), ['up', 'down', 'unknown']);
+  assert.deepEqual([now.overall, now.parts[0].uptime, now.parts[0].days[0].down], ['down', 99.5, 10]);
+  assert.equal(report({}).overall, 'unknown');
+  answer = () => { throw new Error('no answer'); };
+  assert.equal((await statusSource(async () => answer())()).at, null);
+  const c = lang => context({ lang, url: new URL('http://x/status'), works: () => [], mid: h => h, card: () => null });
+  assert.match(String(statusPage(c('ja'), now)), /一部が止まっています[\s\S]*99\.5%[\s\S]*正常 99\.3%/);
+  assert.match(String(statusPage(c('en'), { ...report({}), at: null })), /The current state is not known/);
+});
+
+test('The checks learn of a missing file and of releases that are no longer read', async () => {
+  assert.equal((await call('GET', '/health')).status, 200);
+  for (const p of store.projects()) if (p.versions.some(v => v.files.some(f => /^(.)\1+$/.test(f.sha256)))) store.deleteProject(p.slug); // made-up files of the tests above
+  assert.deepEqual(await (await call('GET', '/health/files')).json(), { ok: true });
+  const file = store.projects().find(p => p.latest).latest.files[0], at = store.blobPath(file.sha256);
+  fs.renameSync(at, `${at}.away`);
+  assert.equal((await call('GET', '/health/files')).status, 503);
+  fs.renameSync(`${at}.away`, at);
+  assert.equal((await call('GET', '/health/files')).status, 200);
+  assert.equal(releaseWatcher(store).working(), true);
 });

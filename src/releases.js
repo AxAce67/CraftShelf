@@ -40,7 +40,7 @@ export function supports(name, info, files) {
 
 export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
   const status = { at: null, added: [], waiting: [], errors: [], texts: [], held: [] }; // of the latest check
-  let running = null, again = null;
+  let running = null, again = null, lastRead = Date.now();
 
   async function ask(url, headers = {}) {
     const r = await get(url, { headers: { 'user-agent': 'CraftShelf', ...headers }, signal: AbortSignal.timeout(120e3) });
@@ -116,13 +116,15 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
   }
   async function look() {
     const added = [], waiting = [], errors = [], changed = [], held = [];
-    let ready = 0;
+    let ready = 0, asked = 0;
     for (const { slug } of store.projects({ drafts: true })) {
       let p = store.project(slug, { drafts: true });
       const repo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(p?.source_url ?? '')?.[1];
       if (!repo || repo.split('/')[0].toLowerCase() !== config.github.toLowerCase()) continue;
+      asked++;
       try {
         const list = await (await ask(`https://api.github.com/repos/${repo}/releases?per_page=20`, { accept: 'application/vnd.github+json' })).json();
+        lastRead = Date.now();
         for (const r of list.reverse()) { // oldest first
           if (r.draft || store.releaseSeen(p.id, r.tag_name)) continue;
           // Already here, by hand or by import: leave it, also when it is deleted later.
@@ -139,10 +141,13 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
     for (const t of changed) console.log(new Date().toISOString(), 'description updated:', t);
     for (const e of errors) console.error(new Date().toISOString(), 'release check:', e);
     Object.assign(status, { at: new Date().toISOString(), added, waiting, errors, texts: changed, held });
+    if (!asked) lastRead = Date.now();
     clearTimeout(again);
     if (ready) again = setTimeout(() => check().catch(e => console.error(new Date().toISOString(), 'release check failed', e)), ready + 2e3).unref();
     return status;
   }
+  /** Whether GitHub was read within the last three rounds. One work that fails is not counted: the owner's page shows it. */
+  const working = () => !config.releaseMinutes || Date.now() - lastRead < config.releaseMinutes * 180e3;
   const check = () => running ??= look().finally(() => { running = null; });
-  return { status, check };
+  return { status, check, working };
 }

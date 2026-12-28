@@ -250,6 +250,8 @@ export function openStore(dir = config.data) {
       S.sweep();
       return at;
     },
+    /** Whether the file of every newest version is in place. */
+    filesOk: () => S.projects().every(p => !p.latest || p.latest.files.every(f => fs.statSync(blobPath(f.sha256), { throwIfNoEntry: false })?.size === f.size)),
     /** Days with a copy, newest first. */
     backups: () => fs.existsSync(copies) ? fs.readdirSync(copies).map(f => /^shelf-(\d{4}-\d\d-\d\d)\.db$/.exec(f)?.[1]).filter(Boolean).sort().reverse() : [],
     /** Removes stored files nothing points to, not even a copy. Recent ones stay: they may be about to be used. */

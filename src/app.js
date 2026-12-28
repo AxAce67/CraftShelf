@@ -12,6 +12,7 @@ import { imageSize, imageType } from './images.js';
 import { inspectJar } from './jar.js';
 import { markdown } from './markdown.js';
 import { Bad } from './store.js';
+import { statusPage, statusSource } from './status.js';
 import * as views from './views.js';
 
 const ASSETS = path.join(import.meta.dirname, '..', 'public');
@@ -39,7 +40,7 @@ export const isRobot = h => {
 
 export function createApp(store, releases) {
   const tries = limiter(8, 15 * 60e3), counted = new Map();
-  const salt = randomBytes(16), small = new Map();
+  const salt = randomBytes(16), small = new Map(), checks = statusSource();
 
   const ipOf = req => (config.ipHeader && String(req.headers[config.ipHeader] ?? '').split(',')[0].trim()) || req.socket.remoteAddress || '';
   const cookie = req => /(?:^|;\s*)shelf=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
@@ -316,7 +317,11 @@ export function createApp(store, releases) {
       if (url.pathname === '/favicon.ico') return send(res, 200, 'image/x-icon', fs.readFileSync(path.join(ASSETS, 'favicon.ico')), { 'cache-control': 'public, max-age=86400' });
       if (url.pathname === '/robots.txt') return send(res, 200, 'text/plain; charset=utf-8', `User-agent: *\nDisallow: /admin\nDisallow: /files/\nDisallow: /api/\n\nSitemap: ${config.url}/sitemap.xml\n`);
       if (url.pathname === '/sitemap.xml') return send(res, 200, 'application/xml; charset=utf-8', String(views.sitemap(store.projects())));
-      if (parts[0] === 'health') return send(res, 200, 'text/plain', 'ok');
+      // Read by the checks behind the status page.
+      if (url.pathname === '/health') return send(res, 200, 'text/plain', 'ok');
+      if (url.pathname === '/health/files') { const ok = store.filesOk(); return json(res, { ok }, ok ? 200 : 503); }
+      if (url.pathname === '/health/releases') { const ok = releases?.working() ?? true; return json(res, { ok }, ok ? 200 : 503); }
+      if (parts[0] === 'status' && parts.length === 1 && config.status) return page(res, statusPage(c, await checks()));
       return publicPages(req, res, parts, url, c);
     } catch (e) {
       const known = e instanceof Bad || e instanceof RangeError, status = e.status ?? (known ? 400 : 500);

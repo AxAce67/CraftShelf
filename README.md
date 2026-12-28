@@ -56,6 +56,7 @@ The data is in `/data`.
 | `HOST` / `PORT` | Where to listen | `127.0.0.1` / `8200` |
 | `DATA_DIR` | Where the data is kept | `data/` |
 | `CLIENT_IP_HEADER` | Behind a proxy, the header with the visitor's address (`cf-connecting-ip` for Cloudflare) | none |
+| `STATUS_URL` | The [Kener](https://kener.ing) whose records the status page shows. Empty: no status page | `https://status.aki.sh` |
 | `RELEASE_CHECK_MINUTES` | How often to look for new GitHub releases (`0`: never) | `30` |
 | `MAX_UPLOAD_MB` | Largest file that can be sent | `200` |
 
@@ -67,6 +68,7 @@ The data is in `/data`.
 | `src/store.js` | Database (SQLite) and file storage |
 | `src/views.js` / `src/admin.js` | Public pages / admin pages (Japanese) |
 | `src/cards.js` / `public/card.js` | Pictures for shared links. The owner's browser draws and saves missing ones while logged in |
+| `src/status.js` | The status page. A Kener on another server checks `/`, `/health/files` and `/health/releases` |
 | `src/jar.js` | Reads the version and supported servers from a jar |
 | `src/markdown.js` | Shows descriptions (HTML in them is shown as text, not run) |
 | `scripts/import.js` | Takes in the plugins from the folders next to this one |

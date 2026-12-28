@@ -10,6 +10,7 @@ export const config = {
   address: url.startsWith('http://localhost') ? 'shelf.aki.sh' : new URL(url).host,
   author: env.SITE_AUTHOR ?? 'AKi',
   home: (env.SITE_HOME ?? 'https://aki.sh').replace(/\/$/, ''), // the author's own site
+  status: (env.STATUS_URL ?? 'https://status.aki.sh').replace(/\/$/, ''), // the Kener that checks this site. Empty: no status page
   github: env.SITE_GITHUB ?? 'AxAce67',
   port: Number(env.PORT ?? 8200),
   host: env.HOST ?? '127.0.0.1',
