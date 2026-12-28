@@ -13,9 +13,11 @@ export const pitch = lang => lang === 'en'
   ? 'Free plugins for Minecraft servers (Paper and more): graves, backpacks, economy, a web map, chat and others. Each page lists the Minecraft versions it works on, pictures and what changed.'
   : 'Paper などの Minecraft サーバーで使える無料プラグインの配布サイトです。お墓、バックパック、経済、Web マップ、チャットなど。対応バージョン、画像、変更内容を日本語で確かめてからダウンロードできます。';
 
+/** A work's card: on its first screenshot, cut as in the lists, or plain when it has none. */
 export function projectCard(p, lang) {
   const text = lang === 'en' ? p.summary_en || p.summary_ja : p.summary_ja || p.summary_en;
-  return make({ lang, title: p.name, text, icons: p.icon ? [p.icon] : [], site: config.name, address: config.address });
+  const shot = p.images[0] && { picture: p.images[0].sha, focus: p.images[0].focus };
+  return make({ lang, title: p.name, text, icons: p.icon ? [p.icon] : [], site: config.name, address: config.address, ...shot });
 }
 /** The front page's card shows the eight newest works. */
 export function siteCard(projects, lang) {

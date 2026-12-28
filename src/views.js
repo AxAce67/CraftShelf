@@ -258,10 +258,10 @@ ${(p.source_url || p.links.length > 0) && html`<section><h2>${c.t('リンク', '
 ${p.source_url && html`<li><a href="${p.source_url}${c.t('/blob/HEAD/README.ja.md', '#readme')}">${glyph('book')}${c.t('詳しい説明（README）', 'Full guide (README)')}</a></li><li><a href="${p.source_url}">${glyph('code')}${c.t('ソースコード', 'Source code')}</a></li><li><a href="${p.source_url}/issues">${glyph('issue')}${c.t('不具合を報告', 'Report an issue')}</a></li>`}<li><a href="${at}/feed.xml">${glyph('feed')}${c.t('更新を RSS で受け取る', 'Follow updates by RSS')}</a></li></ul></section>`}
 <section><h2>${c.t('詳細', 'Details')}</h2><dl>${p.license && html`<dt>${c.t('ライセンス', 'License')}</dt><dd>${p.license}</dd>`}<dt>${c.t('カテゴリ', 'Category')}</dt><dd>${p.categories.map((k, i) => html`${i ? ', ' : ''}<a href="${c.base || '/'}?cat=${k}">${c.of(CATEGORIES[k])}</a>`)}</dd></dl></section>
 ${tab === 'about' && parts.length > 2 && html`<nav class="toc"><h2>${c.t('目次', 'On this page')}</h2><ul>${parts.map(([id, label]) => html`<li><a href="#${id}">${label}</a></li>`)}${news && html`<li><a href="#changes">${c.t('最新版で変わったこと', 'What is new')}</a></li>`}</ul></nav>`}</aside></div>${p.latest && downloadDialog(c, p, parts.find(([, l]) => /^(はじめ方|Getting started|How to start|Setup|Start)/i.test(String(l)))?.[0])}`;
-  const large = p.images[0]?.sha ?? c.card(projectCard(p, c.lang)), picture = large ?? p.icon;
+  const first = p.images[0]?.sha, large = c.card(projectCard(p, c.lang)) ?? first, picture = large ?? p.icon;
   const image = picture && `/media/${picture}`, name = only ? `${p.name} ${only.number}` : p.name;
   const title = only ? name : tab === 'versions' ? c.t(`${name} のバージョン`, `${name} versions`) : tab === 'images' ? c.t(`${name} の画像`, `${name} pictures`) : [name, c.text(p, 'summary')].filter(Boolean).join(' - ');
-  return layout(c, { title, share: name, description: pitchOf(c, p, games), body, image, wide: !!large, data: tab === 'about' && dataOf(c, p, games, image), feeds: [[p.name, `${at}/feed.xml`]] });
+  return layout(c, { title, share: name, description: pitchOf(c, p, games), body, image, wide: !!large, data: tab === 'about' && dataOf(c, p, games, first ? `/media/${first}` : image), feeds: [[p.name, `${at}/feed.xml`]] });
 }
 
 export const recent = (projects, n) => projects.flatMap(p => p.versions.filter(v => v.published && v.files.length).map(v => ({ p, v })))

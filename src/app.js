@@ -8,7 +8,7 @@ import * as admin from './admin.js';
 import { allCards, siteCard } from './cards.js';
 import { checkLogin, checkPassword, hasPassword, limiter, ownerEmail, setLogin } from './auth.js';
 import { compareVersions, parseRange } from './games.js';
-import { imageType } from './images.js';
+import { imageSize, imageType } from './images.js';
 import { inspectJar } from './jar.js';
 import { markdown } from './markdown.js';
 import { Bad } from './store.js';
@@ -188,8 +188,8 @@ export function createApp(store, releases) {
       const cards = allCards(store.projects({ drafts: true }));
       if (!post) return json(res, { cards: cards.filter(x => !store.card(x.key)), thumbs: store.wantThumbs() });
       if (!cards.some(x => x.key === parts[1])) throw new Bad('not found', 404);
-      const { hash } = await store.keep(req, 4 << 20), h = head(store.blobPath(hash), 24);
-      if (imageType(h) !== 'image/png' || h.readUInt32BE(16) !== 1200 || h.readUInt32BE(20) !== 630) throw new Bad('a 1200x630 PNG is needed');
+      const { hash } = await store.keep(req, 4 << 20);
+      if (String(imageSize(fs.readFileSync(store.blobPath(hash)))) !== '1200,630') throw new Bad('a 1200x630 PNG or JPEG is needed');
       store.setCard(parts[1], hash, cards.map(x => x.key));
       return json(res, { ok: true });
     }

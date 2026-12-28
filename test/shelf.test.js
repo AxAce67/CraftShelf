@@ -11,6 +11,7 @@ import { deflateRawSync } from 'node:zlib';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-'));
 process.env.DATA_DIR = dir;
 const { createApp, isRobot } = await import('../src/app.js');
+const { projectCard } = await import('../src/cards.js');
 const { checkLogin, setLogin } = await import('../src/auth.js');
 const { formatRange, modRange, parseRange } = await import('../src/games.js');
 const { inspectJar } = await import('../src/jar.js');
@@ -224,6 +225,13 @@ test('A link picture is shown until the work changes', async () => {
   assert.ok((await list()).some(c => c.text === '別の説明'));
 });
 
+test('A link picture is drawn on the first screenshot, as the lists cut it', () => {
+  const work = { name: 'demo', summary_ja: '説明', summary_en: '', icon: 'i', images: [] }, plain = projectCard(work, 'ja');
+  const shot = focus => projectCard({ ...work, images: [{ sha: 'a', focus }, { sha: 'b', focus: '' }] }, 'ja');
+  assert.equal(plain.picture, undefined);
+  assert.deepEqual([shot('0 90 170').picture, shot('0 90 170').focus], ['a', '0 90 170']);
+  assert.equal(new Set([plain.key, shot('').key, shot('0 90 170').key]).size, 3);
+});
 test('The chosen theme is in the page from the start', async () => {
   const html = async cookie => (await (await call('GET', '/', undefined, { cookie })).text()).match(/<html[^>]*>/)[0];
   assert.match(await html('a=1; theme=dark'), /data-theme="dark"/);
