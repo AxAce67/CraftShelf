@@ -46,6 +46,7 @@ export function openStore(dir = config.data) {
   const has = (table, column) => db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column);
   if (!has('projects', 'sync')) db.exec('ALTER TABLE projects ADD COLUMN sync INTEGER NOT NULL DEFAULT 1');
   if (!has('images', 'pos')) db.exec("ALTER TABLE images ADD COLUMN pos INTEGER NOT NULL DEFAULT 0; ALTER TABLE images ADD COLUMN path TEXT NOT NULL DEFAULT ''; UPDATE images SET pos=id");
+  if (!has('images', 'locale')) db.exec("ALTER TABLE images ADD COLUMN locale TEXT NOT NULL DEFAULT 'auto'");
   if (!has('images', 'focus')) db.exec("ALTER TABLE images ADD COLUMN focus TEXT NOT NULL DEFAULT ''"); // part shown in the list: x% y% zoom%
 
   if (!has('projects', 'links')) db.exec("ALTER TABLE projects ADD COLUMN links TEXT NOT NULL DEFAULT '[]'"); // [{ ja, en, url }]
@@ -150,7 +151,11 @@ export function openStore(dir = config.data) {
     setThumb(hash, small, mid) { q('INSERT OR REPLACE INTO thumbs(sha, small, mid) VALUES(?,?,?)').run(hash, small, mid); },
     /** The page-sized copy of a picture, or the picture itself. */
     mid: hash => q('SELECT mid FROM thumbs WHERE sha=?').get(hash)?.mid ?? hash,
-    captionImage(id, ja, en) { q('UPDATE images SET caption_ja=?, caption_en=? WHERE id=?').run(text(ja, 200, 'caption'), text(en, 200, 'caption'), id); },
+    captionImage(id, ja, en, locale = null) {
+      if (locale !== null && !['auto', 'ja', 'en', 'both', 'hidden'].includes(locale)) throw new Bad('invalid image locale');
+      q('UPDATE images SET caption_ja=?, caption_en=?, locale=coalesce(?, locale) WHERE id=?')
+        .run(text(ja, 200, 'caption'), text(en, 200, 'caption'), locale, id);
+    },
     deleteImage(id) { q('DELETE FROM images WHERE id=?').run(id); S.sweep(); },
     isImage: hash => !!q('SELECT 1 FROM projects WHERE icon=? UNION SELECT 1 FROM images WHERE sha=? UNION SELECT 1 FROM cards WHERE sha=? UNION SELECT 1 FROM thumbs WHERE small=? OR mid=?').get(hash, hash, hash, hash, hash),
     /** The stored link picture with this key, if it was drawn. */

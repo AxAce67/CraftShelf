@@ -1,3 +1,4 @@
+import { imagesFor } from './images.js';
 // The public pages.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -126,6 +127,7 @@ export function search(projects, { q = '', mc = '', on = '', cat = '', type = ''
 const rank = (p, q) => q && !p.name.toLowerCase().includes(q.toLowerCase()) ? 1 : 0;
 
 export function listPage(c, projects, games) {
+  projects = projects.map(p => ({ ...p, images: imagesFor(p.images, c.lang) }));
   const g = k => c.url.searchParams.get(k) ?? '';
   const f = { q: g('q'), mc: g('mc'), on: g('on'), cat: g('cat'), type: g('type') }, sort = g('sort');
   const found = search(projects, f).sort((a, b) => sort === 'downloads' ? b.downloads - a.downloads : sort === 'name' ? a.name.localeCompare(b.name) : rank(a, f.q) - rank(b, f.q));
@@ -227,6 +229,7 @@ export function dress(c, text, lead) {
 }
 
 export function projectPage(c, p, games, tab, only = null) {
+  p = { ...p, images: imagesFor(p.images, c.lang) };
   const at = `${c.base}/p/${p.slug}`;
   const link = (id, href, label, n) => html`<a href="${href}"${tab === id ? raw(' aria-current="page"') : ''}>${label}${n > 0 && html`<span class="n">${n}</span>`}</a>`;
   const about = dress(c, markdown(c.text(p, 'body')), p.images[0]?.sha), wide = p.images[0]?.size && p.images[0].size[0] / p.images[0].size[1] > 2.2, side = Math.min(3, p.images.length - 1);

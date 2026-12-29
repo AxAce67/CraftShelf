@@ -239,7 +239,7 @@ export function createApp(store, releases) {
     if (what === 'image' && post) {
       const f = await form(req), id = Number(f.get('id'));
       if (!p.images.some(i => i.id === id)) throw new Bad('not found', 404);
-      if (f.has('delete')) store.deleteImage(id); else if (f.has('zoom')) store.focusImage(id, f.get('x'), f.get('y'), f.get('zoom')); else if (f.has('move')) store.moveImage(p, id, Number(f.get('move'))); else store.captionImage(id, f.get('caption_ja'), f.get('caption_en'));
+      if (f.has('delete')) store.deleteImage(id); else if (f.has('zoom')) store.focusImage(id, f.get('x'), f.get('y'), f.get('zoom')); else if (f.has('move')) store.moveImage(p, id, Number(f.get('move'))); else store.captionImage(id, f.get('caption_ja'), f.get('caption_en'), f.get('locale'));
       return go(res, `${at}/images${f.has('move') || f.has('delete') ? '' : '?saved'}`);
     }
     const v = what === 'v' && p.versions.find(v => v.number === number);

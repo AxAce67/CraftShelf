@@ -23,3 +23,18 @@ export function imageSize(b) {
   } catch { /* cut off or damaged */ }
   return null;
 }
+
+/** Keep each pair at its first position, even if the translated image was uploaded later.
+ * An unsuffixed original stays available as a fallback during a partial import. */
+export function imagesFor(images, lang) {
+  const selected = new Map();
+  for (const image of images) {
+    const mode = image.locale || 'auto';
+    if (mode === 'hidden' || (mode === 'ja' || mode === 'en') && mode !== lang) continue;
+    const match = mode === 'auto' && image.path?.match(/-(ja|en)(?=\.[^.\/]+$)/);
+    const key = match ? image.path.replace(/-(ja|en)(?=\.[^.\/]+$)/, '') : image.path || image;
+    const priority = !match ? 1 : match[1] === lang ? 2 : 0;
+    if (!selected.has(key) || priority > selected.get(key).priority) selected.set(key, { image, priority });
+  }
+  return Array.from(selected.values(), entry => entry.image);
+}

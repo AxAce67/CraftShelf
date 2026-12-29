@@ -389,3 +389,33 @@ test('The checks learn of a missing file and of releases that are no longer read
   assert.equal((await call('GET', '/health/files')).status, 200);
   assert.equal(releaseWatcher(store).working(), true);
 });
+
+test('Gallery pairs retain order and use a shared or single image if a translation is missing', async () => {
+  const { imagesFor } = await import('../src/images.js');
+  const pictures = ['demo.gif', 'other.webp', 'demo-en.gif', 'demo-ja.gif', 'map-ja.png'].map(path => ({ path, sha: path }));
+  const selected = lang => imagesFor(pictures, lang).map(p => p.sha);
+  assert.deepEqual(selected('en'), ['demo-en.gif', 'other.webp', 'map-ja.png']);
+  assert.deepEqual(selected('ja'), ['demo-ja.gif', 'other.webp', 'map-ja.png']);
+  assert.equal(projectCard({ name: 'pair', images: pictures }, 'ja').picture, 'demo-ja.gif');
+  pictures.pop();
+  pictures.pop();
+  assert.deepEqual(selected('ja'), ['demo.gif', 'other.webp']);
+  assert.equal(pictures[0].sha, 'demo.gif');
+});
+
+test('Gallery language applies to the list, main picture and full gallery, but not the editor', async () => {
+  const h = { cookie: 'shelf=' + store.newSession(), origin: base };
+  store.saveProject(null, { slug: 'localized', name: 'Localized', type: 'plugin', published: true });
+  for (const c of ['f', 'e']) store.addImage(store.project('localized').id, c.repeat(64));
+  const p = store.project('localized'), [first, second] = p.images;
+  const set = (id, locale) => call('POST', '/admin/p/localized/image', new URLSearchParams({ id, locale, caption_ja: '日本語', caption_en: 'English' }), h);
+  assert.equal((await set(first.id, 'other')).status, 400);
+  await set(first.id, 'ja'); await set(second.id, 'en');
+  for (const suffix of ['/', '/p/localized', '/p/localized/images']) {
+    const ja = await (await call('GET', suffix)).text(), en = await (await call('GET', '/en' + suffix)).text();
+    assert.ok(ja.includes(first.sha) && !ja.includes(second.sha), suffix);
+    assert.ok(en.includes(second.sha) && !en.includes(first.sha), suffix);
+  }
+  const edit = await (await call('GET', '/admin/p/localized/images', undefined, h)).text();
+  assert.ok(edit.includes(first.sha) && edit.includes(second.sha));
+});

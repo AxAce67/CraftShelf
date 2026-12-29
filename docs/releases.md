@@ -76,3 +76,9 @@ Reading needs no key.
 | `PATCH /api/v1/projects/<name>/versions/<number>` | Changes `changelog_ja`, `changelog_en`, `channel`, `published` (needs a key) |
 
 A published file cannot be swapped for a different one with the same name. Raise the version number instead.
+
+## Pictures by language
+
+Use matching filenames such as `../images/shop-ja.gif` and `../images/shop-en.gif` in the two descriptions. The gallery, list and link preview use the matching picture at the position of the first member of the pair. If the translation is missing, the gallery uses `shop.gif` if present, then the other language.
+
+In the picture editor you can also restrict an image to Japanese or English, show it in both, or hide it from the gallery. These choices leave direct image links in the description intact.
