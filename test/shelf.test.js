@@ -33,6 +33,8 @@ function zip(name, text) {
 const jar = v => zip('plugin.yml', `name: Demo\nversion: '${v}'\napi-version: '1.21.8'\n`);
 
 let store, server, base, token;
+const browserHeaders = { 'user-agent': 'Mozilla/5.0', 'sec-fetch-user': '?1', 'sec-fetch-dest': 'document' };
+const browserGet = url => fetch(url, { headers: browserHeaders });
 const call = (method, at, body, headers = {}) => fetch(base + at, { method, body, headers, redirect: 'manual' });
 const api = (method, at, body) => call(method, `/api/v1/projects/${at}`, body, { authorization: `Bearer ${token}` });
 
@@ -100,7 +102,7 @@ test('A release goes from upload to download, and counts once per visitor', asyn
   assert.equal((await call('GET', file)).status, 404, 'a draft is not served');
   assert.equal((await api('PATCH', 'demo/versions/1.0.0', JSON.stringify({ published: true, changelog_ja: '最初の版' }))).status, 200);
   for (let i = 0; i < 2; i++) {
-    const r = await call('GET', file);
+    const r = await browserGet(base + file);
     assert.match(r.headers.get('content-disposition'), /^attachment/);
     assert.deepEqual(Buffer.from(await r.arrayBuffer()), jar('1.0.0'));
   }
@@ -730,7 +732,7 @@ test('A missing or truncated download fails before HEAD, GET and conditional req
   fs.writeFileSync(file, artifact);
   assert.equal((await fetch(url, { method: 'HEAD' })).status, 200);
   assert.equal(current().downloads, 0);
-  assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), artifact);
+  assert.deepEqual(Buffer.from(await (await browserGet(url)).arrayBuffer()), artifact);
   assert.equal(current().downloads, 1);
 });
 
@@ -738,14 +740,14 @@ test('An aborted download is not counted or deduplicated against the retry', asy
   const bytes = Buffer.alloc(12 << 20, 65);
   const { current, url } = await distribution(t, bytes);
   await new Promise((resolve, reject) => {
-    http.get(url, { headers: { 'user-agent': 'test' } }, r => {
+    http.get(url, { headers: { ...browserHeaders, 'sec-fetch-mode': 'navigate' } }, r => {
       r.once('data', () => r.destroy());
       r.once('close', resolve);
     }).on('error', reject);
   });
   assert.equal((await fetch(url, { method: 'HEAD' })).status, 200);
   assert.equal(current().downloads, 0);
-  assert.equal((await (await fetch(url)).arrayBuffer()).byteLength, bytes.length);
+  assert.equal((await (await browserGet(url)).arrayBuffer()).byteLength, bytes.length);
   assert.equal(current().downloads, 1);
 });
 
@@ -755,7 +757,7 @@ test('Counting and duplicate suppression roll over together at midnight in Japan
   let clock;
   s.today = () => day(0, Date.parse(clock));
   for (clock of ['2026-01-01T23:59Z', '2026-01-02T00:01Z', '2026-01-02T14:59Z', '2026-01-02T15:00Z'])
-    await (await fetch(url)).arrayBuffer();
+    await (await browserGet(url)).arrayBuffer();
   assert.equal(current().downloads, 2);
   assert.deepEqual(s.db.prepare('SELECT day,count FROM daily ORDER BY day').all().map(r => [r.day, r.count]),
     [['2026-01-02', 1], ['2026-01-03', 1]]);
@@ -830,4 +832,249 @@ test('List and detail agree, streamed downloads and media bypass catalog hydrati
     assert.equal(Number(r.headers.get('content-length')), bytes.length);
     assert.deepEqual(Buffer.from(await r.arrayBuffer()), bytes);
   }
+});
+
+test('Public pages and API share one catalog until a write, never caching a draft', async t => {
+  const { s, current, origin, url } = await distribution(t);
+  const projects = s.projects;
+  let reads = 0;
+  s.projects = (...args) => { reads++; return projects(...args); };
+  const browse = () => fetch(origin + '/api/v1/projects').then(r => r.json()).then(data => data.projects);
+  const detail = () => fetch(origin + '/api/v1/projects/demo');
+  const draft = s.saveVersion(current(), 'private', { changelog_en: 'Only visible when editing' });
+  const token = s.newToken('editor');
+  const privateUrl = origin + '/api/v1/projects/demo/versions/' + draft.number;
+  assert.equal((await fetch(privateUrl, { headers: { authorization: 'Bearer ' + token } })).status, 200);
+  assert.equal((await browse()).length, 1);
+  assert.equal((await fetch(privateUrl)).status, 404);
+  const results = await Promise.all(Array.from({ length: 32 }, (_, i) =>
+    fetch(origin + ['/', '/en/p/demo', '/api/v1/projects', '/p/demo/versions'][i % 4]).then(r => r.text())));
+  assert.ok(results.every(text => text.includes('Demo') && !text.includes('Only visible when editing')));
+  assert.equal(reads, 1);
+  await (await browserGet(url)).arrayBuffer();
+  assert.equal((await (await detail()).json()).downloads, 1);
+  assert.equal((await browse())[0].latest.files[0].downloads, 1);
+  assert.equal(reads, 1, 'counter changes do not reload the whole catalog');
+  s.saveProject('demo', { ...current(), published: false });
+  assert.deepEqual(await browse(), []);
+  for (const path of ['/p/demo', '/api/v1/projects/demo', '/files/demo/1/Demo.jar'])
+    assert.equal((await fetch(origin + path)).status, 404);
+  s.saveProject('demo', { ...current(), published: true });
+  assert.equal((await detail()).status, 200);
+});
+
+test('Catalog sees changes committed from a second SQLite connection', async t => {
+  const { publicCatalog } = await import('../src/catalog.js');
+  const { s, at } = sandbox(t);
+  const other = openStore(at);
+  t.after(() => other.close());
+  const catalog = publicCatalog(s);
+  assert.equal(catalog.project('demo').name, 'Demo');
+  assert.equal(catalog.projects().length, 1);
+  const p = other.project('demo');
+  other.saveProject('demo', { ...p, name: 'Renamed' });
+  assert.equal(catalog.project('demo').name, 'Renamed');
+  assert.equal(catalog.projects()[0].name, 'Renamed');
+  other.saveProject('demo', { ...p, published: false });
+  assert.equal(catalog.project('demo'), null);
+  assert.deepEqual(catalog.projects(), []);
+});
+
+test('Catalog refreshes the game list and latest compatible files after edits', async t => {
+  const { publicCatalog } = await import('../src/catalog.js');
+  const { s, current } = sandbox(t);
+  const catalog = publicCatalog(s);
+  assert.ok(!catalog.games().includes('98.7.6'));
+  const { v } = publishAt(s, current(), '1', '2026-01-01');
+  assert.equal(catalog.project('demo').latest.number, '1');
+  s.addFile(v, { name: 'Further.jar', hash: 'f'.repeat(64), size: 1, games: ['98.7.6'], loaders: ['paper'] });
+  assert.ok(catalog.games().includes('98.7.6'));
+  assert.equal(catalog.project('demo').latest.files.length, 2);
+  s.saveVersion(current(), '1', { published: false });
+  assert.equal(catalog.project('demo').latest, null);
+});
+
+test('Filters and download selection require the same file to support both choices', async () => {
+  const { search, choose } = await import('../src/catalog.js');
+  const p = { name: 'Example', body_ja: '日本語', body_en: 'description', categories: ['economy'],
+    versions: [{ published: true, files: [
+      { loaders: ['paper'], games: ['1.21.8'] }, { loaders: ['fabric'], games: ['1.21.9'] },
+    ] }] };
+  const filters = { q: '日本語 EXAMPLE', on: 'paper', mc: '1.21.9' };
+  assert.deepEqual(search([p], filters), []);
+  assert.equal(choose(p, filters.mc, filters.on), null);
+  filters.mc = '1.21.8';
+  assert.deepEqual(search([p], filters), [p]);
+  assert.equal(choose(p, filters.mc, filters.on).f, p.versions[0].files[0]);
+});
+
+test('An in-flight upload cannot attach to a replacement project with the same slug', async t => {
+  const { s, origin, current } = await distribution(t);
+  const original = current();
+  const keep = s.keep;
+  s.keep = async stream => {
+    const saved = await keep(stream);
+    s.deleteProject(original.slug);
+    s.saveProject(null, { slug: 'demo', name: 'Replacement', type: 'plugin', source_url: original.source_url });
+    return saved;
+  };
+  const request = await fetch(origin + '/api/v1/projects/demo/versions/2/files/Demo.jar', {
+    method: 'PUT', headers: { authorization: 'Bearer ' + s.newToken('race') }, body: artifact,
+  });
+  assert.equal(request.status, 409);
+  assert.equal(current().name, 'Replacement');
+  assert.deepEqual(current().versions, []);
+});
+
+test('A late download count cannot conceal a visibility change or update a replacement', async t => {
+  const { publicCatalog } = await import('../src/catalog.js');
+  const { s, current } = sandbox(t);
+  const catalog = publicCatalog(s);
+  const { v } = publishAt(s, current(), '1', '2026-01-01');
+  const file = s.downloadFile('demo', '1', 'Demo.jar');
+  assert.equal(catalog.projects()[0].downloads, 0);
+  s.saveProject('demo', { ...current(), published: false });
+  catalog.countDownload(file, s.today());
+  assert.deepEqual(catalog.projects(), []);
+  assert.equal(current().downloads, 1);
+  s.deleteVersion(v.id);
+  s.saveProject('demo', { ...current(), published: true });
+  const next = s.saveVersion(current(), '2', {});
+  s.addFile(next, { name: 'Demo.jar', hash: 'b'.repeat(64), size: 12, loaders: ['paper'], games: ['1.21.8'] });
+  s.saveVersion(current(), '2', { published: true });
+  assert.equal(catalog.project('demo').downloads, 0);
+  catalog.countDownload(file, s.today());
+  assert.equal(catalog.project('demo').downloads, 0);
+  assert.equal(s.recentDownloads(current().id, 1), 1);
+});
+
+test('Renaming a work during a download refreshes totals under the new slug', async t => {
+  const { publicCatalog } = await import('../src/catalog.js');
+  const { s, current } = sandbox(t);
+  publishAt(s, current(), '1', '2026-01-01');
+  const file = s.downloadFile('demo', '1', 'Demo.jar');
+  s.saveProject('demo', { ...current(), slug: 'renamed' });
+  const catalog = publicCatalog(s);
+  assert.equal(catalog.project('renamed').downloads, 0);
+  catalog.countDownload(file, s.today());
+  assert.equal(catalog.project('renamed').downloads, 1);
+  assert.equal(catalog.project('demo'), null);
+});
+
+test('Only browser downloads reach public totals, with tools and checks in separate buckets', async t => {
+  const { s, current, url } = await distribution(t);
+  const { config } = await import('../src/config.js');
+  const send = async headers => {
+    const r = await fetch(url, { headers });
+    assert.equal(r.status, 200);
+    await r.arrayBuffer();
+  };
+  await send({ 'user-agent': 'python-requests/2' });
+  await send({ 'user-agent': 'curl/8' });
+  await send({ 'user-agent': 'CraftMCP/1.2' });
+  await send({ ...browserHeaders, 'x-craftshelf-purpose': 'verify' });
+  await send({ ...browserHeaders, 'sec-purpose': 'prefetch' });
+  await send({ ...browserHeaders, cookie: 'shelf=' + s.newSession() });
+  await send({ 'user-agent': 'Googlebot/2' });
+  assert.equal(current().downloads, 0);
+  await send({ ...browserHeaders, referer: config.url + '/p/demo' });
+  await send(browserHeaders);
+  assert.equal(current().downloads, 1);
+  assert.equal(s.recentDownloads(current().id, 1), 1);
+  assert.deepEqual(Object.fromEntries(s.downloadReport().sources.map(r => [r.source, r.n])),
+    { site: 1, verify: 1, craftmcp: 1, tool: 1 });
+});
+
+test('A direct browser navigation is distinct from clients fetching a URL', async () => {
+  const { downloadSource } = await import('../src/downloads.js');
+  const nav = { 'user-agent': 'Mozilla/5.0', 'sec-fetch-mode': 'navigate' };
+  assert.equal(downloadSource(nav), 'browser');
+  assert.equal(downloadSource({ ...nav, referer: 'https://example.org/' }), 'browser');
+  assert.equal(downloadSource({ 'user-agent': 'node' }), 'tool');
+  assert.equal(downloadSource({ ...nav, 'sec-purpose': 'prefetch' }), null);
+});
+
+test('A reviewed correction is atomic, idempotency guarded and reversible after new downloads', async t => {
+  const { s, current, at } = sandbox(t);
+  publishAt(s, current(), '1', '2026-01-01');
+  const file = s.downloadFile('demo', '1', 'Demo.jar');
+  const row = { slug: 'demo', number: '1', name: file.name, sha256: file.sha256, delta: 1 };
+  const manifest = path.join(at, 'manifest.json');
+  const adjust = action => execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../scripts/reclassify.js'), action, s.today(), manifest],
+    { env: { ...process.env, DATA_DIR: at }, stdio: 'pipe' });
+  s.db.prepare('update files set downloads=1').run();
+  s.db.prepare('insert into daily values(?,?,1)').run(current().id, s.today());
+  fs.writeFileSync(manifest, JSON.stringify([row, row]));
+  assert.throws(() => adjust('apply'));
+  assert.equal(current().downloads, 1);
+  fs.writeFileSync(manifest, JSON.stringify([row]));
+  adjust('check');
+  assert.equal(current().downloads, 1);
+  adjust('apply');
+  assert.equal(s.downloadReport().batches[0].entries.length, 1);
+  assert.equal(current().downloads, 0);
+  assert.equal(s.recentDownloads(current().id, 1), 0);
+  assert.throws(() => adjust('apply'));
+  s.countDownload(file, s.today());
+  adjust('undo');
+  assert.equal(current().downloads, 2);
+  assert.equal(s.recentDownloads(current().id, 1), 2);
+  assert.equal(s.downloadReport().batches.length, 0);
+  assert.throws(() => adjust('undo'));
+});
+
+test('External metrics stay separate, cached and private credentials only go to Modrinth', async () => {
+  const { externalStats } = await import('../src/statistics.js');
+  let calls = 0;
+  const stats = externalStats(async (url, options) => {
+    calls++;
+    if (url.includes('api.modrinth.com')) {
+      assert.equal(options.headers.Authorization, 'fixture');
+      return new Response('', { status: 404 });
+    }
+    assert.equal(options.headers.Authorization, undefined);
+    if (url.includes('bstats.org')) return Response.json([[Date.now(), 0], [Date.now(), url.includes('/36206/') ? 2 : 4]]);
+    return Response.json([{ assets: [{ name: 'server.jar', download_count: 3 }, { name: 'notes.txt', download_count: 77 }] }]);
+  }, 'fixture');
+  const projects = [{ source_url: 'https://github.com/AxAce67/CraftMCP' }, { source_url: 'https://example.org/CraftMCP' }];
+  await Promise.all([stats.refresh(projects), stats.refresh(projects)]);
+  await stats.refresh(projects);
+  const row = stats.data.get('CraftMCP');
+  assert.equal(calls, 4);
+  assert.equal(row.github.value, 3);
+  assert.equal(row.bstats.value, 4);
+  assert.equal(row.velocity.value, 2);
+  assert.equal(row.modrinth.error, 'HTTP 404');
+  assert.equal(row.modrinth.value, undefined);
+});
+
+test('Statistics are owner only and public API exposes no private breakdown', async () => {
+  assert.equal((await call('GET', '/admin/stats')).status, 303);
+  const h = { cookie: 'shelf=' + store.newSession(), origin: base };
+  const page = await call('GET', '/admin/stats', undefined, h);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /検証疑い/);
+  assert.doesNotMatch(await (await call('GET', '/api/v1/projects')).text(), /download_sources|download_adjustments/);
+});
+
+test('List, details, history and dialog keep a compatible older Fabric selection', async t => {
+  const { s, current, origin } = await distribution(t);
+  const project = current();
+  const v = s.saveVersion(project, 'old', {});
+  s.addFile(v, { name: 'Old.jar', size: 1, hash: 'b'.repeat(64), loaders: ['fabric'], games: ['1.20.6'] });
+  s.saveVersion(project, 'old', { date: '2020-01-01', published: true });
+  const query = '?mc=1.20.6&on=fabric';
+  const list = await (await fetch(origin + '/' + query)).text();
+  assert.match(list, /href="\/p\/demo\?mc=1.20.6&amp;on=fabric"/);
+  assert.match(list, /対応する旧版/);
+  const detail = await (await fetch(origin + '/en/p/demo?on=fabric')).text();
+  assert.match(detail, /Newest compatible release/);
+  assert.match(detail, /href="\/files\/demo\/old\/Old.jar"/);
+  assert.match(detail, /\/en\/p\/demo\/versions\?on=fabric/);
+  const versions = await (await fetch(origin + '/p/demo/versions' + query)).text();
+  assert.match(versions, /class="compatible"/);
+  assert.match(versions, /対応する版 1 件/);
+  assert.doesNotMatch(versions, /\/files\/demo\/1\/Demo.jar/);
+  const mismatch = await (await fetch(origin + '/p/demo?mc=1.21.8&on=fabric')).text();
+  assert.match(mismatch, /data-reset-pick/);
 });

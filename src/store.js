@@ -36,6 +36,11 @@ export function openStore(dir = config.data) {
       caption_ja TEXT NOT NULL DEFAULT '', caption_en TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS daily(project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE, day TEXT NOT NULL,
       count INTEGER NOT NULL, PRIMARY KEY(project_id, day));
+    CREATE TABLE IF NOT EXISTS download_sources(
+      file_id INTEGER NOT NULL REFERENCES files ON DELETE CASCADE, day TEXT NOT NULL,
+      source TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(file_id,day,source));
+    CREATE TABLE IF NOT EXISTS download_adjustments(
+      day TEXT PRIMARY KEY, manifest TEXT NOT NULL, applied TEXT NOT NULL, undone TEXT);
     CREATE TABLE IF NOT EXISTS releases(project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(project_id, tag));
     CREATE TABLE IF NOT EXISTS cards(key TEXT PRIMARY KEY, sha TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS thumbs(sha TEXT PRIMARY KEY, small TEXT NOT NULL);
@@ -135,6 +140,9 @@ export function openStore(dir = config.data) {
   let integrity = true;
   const S = {
     db, tx, blobPath, now, today,
+    revision() {
+      return q('SELECT total_changes() AS n').get().n + ':' + q('PRAGMA data_version').get().data_version;
+    },
     close: () => { cache.clear(); db.close(); },
 
     // Projects
@@ -146,8 +154,15 @@ export function openStore(dir = config.data) {
       const p = q('SELECT * FROM projects WHERE slug=?').get(String(slug));
       return p && (drafts || p.published) ? hydrate([p], drafts, true)[0] : null;
     },
+    // Revalidate the target after waiting for a request body or a remote download.
+    currentProject(project) {
+      const live = S.project(project.slug, { drafts: true });
+      if (!live || live.id !== project.id || live.created !== project.created || live.source_url !== project.source_url)
+        throw new Bad('取得中に作品が変更されました', 409);
+      return live;
+    },
     downloadFile(slug, number, name, drafts = false) {
-      return q(`SELECT p.id project_id, f.id, f.name, f.size, f.sha256 FROM projects p
+      return q(`SELECT p.id project_id, p.slug, f.version_id, f.id, f.name, f.size, f.sha256 FROM projects p
         JOIN versions v ON v.project_id=p.id JOIN files f ON f.version_id=v.id
         WHERE p.slug=? AND v.number=? AND f.name=? AND (? OR (p.published=1 AND v.published=1))`)
         .get(slug, number, name, Number(drafts));
@@ -271,12 +286,28 @@ export function openStore(dir = config.data) {
       });
       S.sweep();
     },
-    countDownload(file, day) {
-      tx(() => {
-        const saved = q(`UPDATE files SET downloads=downloads+1 WHERE id=? AND sha256=?
-          AND version_id IN (SELECT id FROM versions WHERE project_id=?)`).run(file.id, file.sha256, file.project_id);
-        if (saved.changes) q('INSERT INTO daily VALUES(?,?,1) ON CONFLICT DO UPDATE SET count=count+1').run(file.project_id, day);
+    countDownload(file, day, source = 'browser') {
+      const counted = source === 'site' || source === 'browser';
+      return tx(() => {
+        const before = S.revision();
+        const saved = q(`INSERT INTO download_sources(file_id,day,source,count)
+          SELECT f.id,?,?,1 FROM files f JOIN versions v ON v.id=f.version_id
+          WHERE f.id=? AND f.sha256=? AND f.version_id=? AND v.project_id=?
+          ON CONFLICT(file_id,day,source) DO UPDATE SET count=count+1`)
+          .run(day, source, file.id, file.sha256, file.version_id, file.project_id);
+        if (!saved.changes) return null;
+        if (counted) {
+          q('UPDATE files SET downloads=downloads+1 WHERE id=?').run(file.id);
+          q('INSERT INTO daily VALUES(?,?,1) ON CONFLICT DO UPDATE SET count=count+1').run(file.project_id, day);
+        }
+        return { before, after: S.revision(), counted };
       });
+    },
+    downloadReport() {
+      const sources = q(`SELECT v.project_id, d.source, sum(d.count) n FROM download_sources d
+        JOIN files f ON f.id=d.file_id JOIN versions v ON v.id=f.version_id GROUP BY v.project_id,d.source`).all();
+      const batches = q(`SELECT day,manifest FROM download_adjustments WHERE undone IS NULL ORDER BY day DESC`).all();
+      return { sources, batches: batches.map(row => ({ day: row.day, entries: JSON.parse(row.manifest) })) };
     },
     recentDownloads(id, days) {
       const from = today(days - 1);

@@ -1,15 +1,18 @@
 // Takes each request to the right page, file or API call.
-import { createHash, randomBytes } from 'node:crypto';
-import { pipeline } from 'node:stream/promises';
-import { gzip } from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createApi } from './api.js';
+import { externalStats } from './statistics.js';
+import { publicCatalog } from './catalog.js';
+import { createDownloadHandler } from './downloads.js';
+export { isRobot } from './downloads.js';
+import { body, form, send, page, json, go } from './http.js';
 import { config } from './config.js';
 import * as admin from './admin.js';
 import { allCards, siteCard } from './cards.js';
 import { checkLogin, checkPassword, hasPassword, limiter, ownerEmail, setLogin } from './auth.js';
 import { parseRange } from './games.js';
-import { imageSize, imageType } from './images.js';
+import { imageSize, storedImageType } from './images.js';
 import { inspectJar } from './jar.js';
 import { markdown } from './markdown.js';
 import { Bad } from './store.js';
@@ -20,107 +23,28 @@ const ASSETS = path.join(import.meta.dirname, '..', 'public');
 const MIME = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-const head = (file, n = 16) => { const fd = fs.openSync(file); try { const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, 0); return b; } finally { fs.closeSync(fd); } };
-
-async function body(req, max = 1 << 20) {
-  const parts = []; let n = 0;
-  for await (const c of req) { if ((n += c.length) > max) throw new Bad('too big', 413); parts.push(c); }
-  return Buffer.concat(parts).toString('utf8');
-}
-/** A form's fields. A checkbox that is off is missing, so callers name the fields they expect. */
-async function form(req) {
-  const f = new URLSearchParams(await body(req, 2 << 20));
-  return { get: k => f.get(k) ?? '', all: k => f.getAll(k), has: k => f.has(k), ...Object.fromEntries(f) };
-}
-
-/** Crawlers fetch every link. They say so, or claim to be a browser without the headers that every browser sends. */
-export const isRobot = h => {
-  const agent = h['user-agent'] ?? '';
-  return !agent || /bot|crawl|spider|scan|preview|headless|monitor/i.test(agent) || (/^Mozilla/.test(agent) && !h['sec-fetch-mode']);
-};
-
-export function createApp(store, releases) {
-  const tries = limiter(8, 15 * 60e3), counted = new Map();
-  const salt = randomBytes(16), small = new Map(), checks = statusSource();
+export function createApp(store, releases, stats = externalStats()) {
+  const tries = limiter(8, 15 * 60e3);
+  const small = new Map(), checks = statusSource();
 
   const ipOf = req => (config.ipHeader && String(req.headers[config.ipHeader] ?? '').split(',')[0].trim()) || req.socket.remoteAddress || '';
+  const catalog = publicCatalog(store);
+  const api = createApi({ store, catalog, tries, ipOf, takeFile });
+  const streamBlob = createDownloadHandler(store, ipOf, catalog.countDownload);
   const cookie = req => /(?:^|;\s*)shelf=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
   const secure = config.url.startsWith('https:') ? '; Secure' : '';
-
-  const send = (res, status, type, data, headers = {}) => {
-    if (/^text|json|xml|javascript/.test(type) && data.length > 1400) {
-      headers = { ...headers, vary: 'accept-encoding' };
-      if (/\bgzip\b/.test(res.req.headers['accept-encoding'] ?? '')) {
-        return gzip(data, (err, bytes) => {
-          if (res.destroyed) return;
-          if (!err) headers['content-encoding'] = 'gzip';
-          res.writeHead(status, { 'content-type': type, ...headers });
-          res.end(err ? data : bytes);
-        });
-      }
-    }
-    res.writeHead(status, { 'content-type': type, ...headers }); res.end(data);
-  };
-  const page = (res, h, status = 200) => send(res, status, 'text/html; charset=utf-8', String(h), { 'cache-control': 'no-cache, no-transform' }); // no-transform: a proxy must not add scripts (Cloudflare's analytics)
-  const json = (res, o, status = 200) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(o), { 'cache-control': 'no-cache' });
-  const go = (res, to) => { res.writeHead(303, { location: to }); res.end(); };
-
-  /** One visitor counts once a day for each file, so repeated clicks do not raise the number. */
-  function record(key, file) {
-    const today = store.today();
-    if (!counted.has(today)) { counted.clear(); counted.set(today, new Set()); }
-    const seen = counted.get(today);
-    if (seen.has(key) || seen.size >= 1e6) return;
-    store.countDownload(file, today);
-    seen.add(key);
-  }
-
-  async function streamBlob(req, res, hash, file = null, isAdmin = false) {
-    const handle = await fs.promises.open(store.blobPath(hash), 'r').catch(() => {
-      throw new Bad('File unavailable', 503);
-    });
-    try {
-      const stat = await handle.stat();
-      if (!stat.isFile() || !stat.size || (file && stat.size !== file.size)) throw new Bad('File unavailable', 503);
-      const etag = `"${hash}"`;
-      if (req.headers['if-none-match'] === etag) { res.writeHead(304, { etag }); res.end(); return; }
-      const headers = { 'content-length': stat.size, etag };
-      if (file) {
-        headers['content-disposition'] = `attachment; filename="${file.name}"`;
-        headers['content-type'] = file.name.endsWith('.jar') ? 'application/java-archive' : 'application/zip';
-        headers['cache-control'] = 'private, no-cache';
-      } else {
-        const head = Buffer.alloc(16);
-        await handle.read(head, 0, head.length, 0);
-        headers['content-type'] = imageType(head) ?? 'application/octet-stream';
-        headers['cache-control'] = 'public, max-age=31536000, immutable';
-      }
-      res.writeHead(200, headers);
-      if (req.method === 'HEAD') { res.end(); return; }
-      const key = file && !isAdmin && !isRobot(req.headers) && createHash('sha256').update(salt).update(`${ipOf(req)} ${file.id}`).digest('base64').slice(0, 16);
-      const source = handle.createReadStream({ start: 0, end: stat.size - 1 });
-      if (key) res.once('finish', () => {
-        if (source.bytesRead !== file.size) return;
-        try { record(key, file); }
-        catch (e) { console.error('download count failed', e); }
-      });
-      try { await pipeline(source, res); }
-      catch (e) { if (e.code === 'ERR_STREAM_PREMATURE_CLOSE' || e.code === 'ECONNRESET') return; throw e; }
-    } finally { await handle.close(); }
-  }
 
   /** Keeps an uploaded jar and adds it to a version, filling in what the sender left out. */
   async function takeFile(req, p, { number, name, loaders, games, channel }) {
     const kept = await store.keep(req);
-    const info = kept.size < 64 << 20 ? inspectJar(fs.readFileSync(store.blobPath(kept.hash))) : { loaders: [] };
+    const info = kept.size < 64 << 20 ? inspectJar(await fs.promises.readFile(store.blobPath(kept.hash))) : { loaders: [] };
     number ||= info.version;
     if (!number) throw new Bad('ファイルから番号を読み取れませんでした（the version number is needed）');
     const l = loaders?.length ? loaders : info.loaders;
-    const all = store.allGames();
     // Unknown compatibility stays blank until an editor or an explicit API request fills it in.
-    const g = games ? parseRange(games, all) : info.games ?? [];
+    const g = games ? parseRange(games, store.allGames()) : info.games ?? [];
     return store.tx(() => {
-      const existing = store.project(p.slug, { drafts: true })?.versions.find(v => v.number === number);
+      const existing = store.currentProject(p).versions.find(v => v.number === number);
       const prior = existing?.files.find(f => f.name === name);
       const same = prior?.sha256 === kept.hash;
       if (existing?.published && prior && !same) throw new Bad('この版にはもう同じ名前のファイルがあります', 409);
@@ -128,61 +52,6 @@ export function createApp(store, releases) {
       return { version: v, file: store.addFile(v, { name, ...kept, loaders: same && !loaders?.length && prior.loaders.length ? prior.loaders : l,
         games: same && !games && prior.games.length ? prior.games : g }, { allowUnknown: true }) };
     });
-  }
-
-  const shape = p => ({
-    slug: p.slug, name: p.name, type: p.type, categories: p.categories, summary: { ja: p.summary_ja, en: p.summary_en }, license: p.license,
-    url: `${config.url}/p/${p.slug}`, icon: p.icon && `${config.url}/media/${p.icon}`, source: p.source_url || null, links: p.links, downloads: p.downloads,
-    loaders: p.loaders, game_versions: p.games, updated: p.updated, latest: p.latest && shapeVersion(p, p.latest),
-  });
-  const shapeVersion = (p, v) => ({
-    number: v.number, channel: v.channel, published: !!v.published, date: v.date, changelog: { ja: v.changelog_ja, en: v.changelog_en }, url: `${config.url}/p/${p.slug}/v/${encodeURIComponent(v.number)}`,
-    files: v.files.map(f => ({ name: f.name, size: f.size, sha256: f.sha256, loaders: f.loaders, game_versions: f.games, downloads: f.downloads, url: config.url + views.fileUrl(p, v, f) })),
-  });
-
-  async function api(req, res, parts, url) {
-    const auth = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
-    const reading = req.method === 'GET' || req.method === 'HEAD';
-    if (!reading || auth) {
-      const ip = `api ${ipOf(req)}`;
-      if (tries.blocked(ip)) throw new Bad('too many tries', 429);
-      if (!auth || !store.useToken(auth)) { tries.hit(ip); throw new Bad('a valid token is needed', 401); }
-    }
-    const [what, slug, versions, number, files] = parts;
-    if (what !== 'projects') throw new Bad('not found', 404);
-    if (!slug) { if (!reading) throw new Bad('method not allowed', 405); return json(res, { projects: store.projects().map(p => shape(p)) }); }
-    const p = store.project(slug, { drafts: !!auth });
-    if (!p) throw new Bad('not found', 404);
-    if (reading) {
-      if (!versions) return json(res, shape(p));
-      if (versions === 'latest') {
-        const hit = views.choose(p, url.searchParams.get('mc'), url.searchParams.get('on'));
-        if (!hit) throw new Bad('not found', 404);
-        return json(res, { ...shapeVersion(p, { ...hit.v, files: [hit.f] }) });
-      }
-      if (versions !== 'versions') throw new Bad('not found', 404);
-      if (!number) return json(res, { versions: p.versions.map(v => shapeVersion(p, v)) });
-      const v = p.versions.find(v => v.number === number);
-      if (!v) throw new Bad('not found', 404);
-      return json(res, shapeVersion(p, v));
-    }
-    if (versions !== 'versions' || !number) throw new Bad('not found', 404);
-    if (req.method === 'PUT' && files === 'files' && parts[5]) {
-      const g = k => url.searchParams.get(k);
-      const { file } = await takeFile(req, p, { number, name: parts[5], loaders: g('loaders')?.split(',').filter(Boolean), games: g('mc'), channel: g('channel') ?? undefined });
-      return json(res, { name: file.name, sha256: file.sha256, loaders: file.loaders, game_versions: file.games }, 201);
-    }
-    if (req.method === 'PATCH' && !files) {
-      let d; try { d = JSON.parse(await body(req)); } catch (e) { if (e instanceof Bad) throw e; throw new Bad('not JSON'); }
-      if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Bad('expected a JSON object');
-      if ('published' in d && typeof d.published !== 'boolean') throw new Bad('published: expected a boolean');
-      for (const key of ['channel', 'date', 'changelog_ja', 'changelog_en'])
-        if (key in d && typeof d[key] !== 'string') throw new Bad(key + ': expected a string');
-      store.tx(() => store.saveVersion(p, number, { channel: d.channel, changelog_ja: d.changelog_ja, changelog_en: d.changelog_en, published: d.published, date: d.date }, { create: false }));
-      const now = store.project(slug, { drafts: true });
-      return json(res, shapeVersion(now, now.versions.find(v => v.number === number)));
-    }
-    throw new Bad('method not allowed', 405);
   }
 
   const signIn = res => res.setHeader('set-cookie', `shelf=${store.newSession()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
@@ -200,6 +69,13 @@ export function createApp(store, releases) {
       return go(res, '/admin');
     }
     if (!c.admin) { if (req.method === 'PUT') throw new Bad('ログインし直してください', 401); return go(res, '/admin/login'); }
+    if (parts[0] === 'stats') {
+      if (post) {
+        await stats.refresh(store.projects({ drafts: true }));
+        return go(res, '/admin/stats');
+      }
+      return page(res, admin.statsPage(c, store.projects({ drafts: true }), store.downloadReport(), stats.data));
+    }
     if (!parts.length) return page(res, admin.homePage(c, store.projects({ drafts: true }), store.allGames(), store.recentDownloads, releases?.status, store.dailyDownloads(null, 30), store.isImage));
     if (parts[0] === 'logout' && post) { store.endSession(cookie(req)); res.setHeader('set-cookie', 'shelf=; Path=/; Max-Age=0'); return go(res, '/'); }
     if (parts[0] === 'account') {
@@ -224,15 +100,17 @@ export function createApp(store, releases) {
       if (!post) return json(res, { cards: cards.filter(x => !store.card(x.key)), thumbs: store.wantThumbs() });
       if (!cards.some(x => x.key === parts[1])) throw new Bad('not found', 404);
       const { hash } = await store.keep(req, 4 << 20);
-      if (String(imageSize(fs.readFileSync(store.blobPath(hash)))) !== '1200,630') throw new Bad('a 1200x630 PNG or JPEG is needed');
-      store.setCard(parts[1], hash, cards.map(x => x.key));
+      if (String(imageSize(await fs.promises.readFile(store.blobPath(hash)))) !== '1200,630') throw new Bad('a 1200x630 PNG or JPEG is needed');
+      const wanted = allCards(store.projects({ drafts: true })).map(x => x.key);
+      if (!wanted.includes(parts[1])) throw new Bad('画像の保存中に作品が変更されました', 409);
+      store.setCard(parts[1], hash, wanted);
       return json(res, { ok: true });
     }
     if (parts[0] === 'thumbs' && req.method === 'PUT') { // small copies of the pictures, made by card.js
       if (!store.wantThumbs().includes(parts[1])) throw new Bad('not found', 404);
-      const own = store.blobPath(parts[1]), full = fs.statSync(own).size, still = imageType(head(own)) !== 'image/gif'; // a copy of a GIF would not move
+      const own = store.blobPath(parts[1]), full = (await fs.promises.stat(own)).size, still = await storedImageType(own) !== 'image/gif'; // a copy of a GIF would not move
       const { hash, size } = await store.keep(req, 4 << 20);
-      if (!imageType(head(store.blobPath(hash)))) throw new Bad('a picture is needed');
+      if (!await storedImageType(store.blobPath(hash))) throw new Bad('a picture is needed');
       const copy = size < full && still ? hash : parts[1];
       if (parts[2] === 'small') small.set(parts[1], copy); // kept once both have come
       else if (small.has(parts[1])) { store.setThumb(parts[1], small.get(parts[1]), copy); small.delete(parts[1]); }
@@ -251,8 +129,11 @@ export function createApp(store, releases) {
       try { name = decodeURIComponent(String(req.headers['x-name'] ?? '')); } catch { throw new Bad('the file name is not readable'); }
       if (what === 'icon' || what === 'image') {
         const { hash } = await store.keep(req, 10 << 20);
-        if (!imageType(head(store.blobPath(hash)))) throw new Bad('PNG、JPEG、WebP、GIF の画像を選んでください');
-        if (what === 'icon') store.setIcon(p.id, hash); else store.addImage(p.id, hash);
+        if (!await storedImageType(store.blobPath(hash))) throw new Bad('PNG、JPEG、WebP、GIF の画像を選んでください');
+        store.tx(() => {
+          const live = store.currentProject(p);
+          if (what === 'icon') store.setIcon(live.id, hash); else store.addImage(live.id, hash);
+        });
         return json(res, { to: `${at}/images` });
       }
       if (what === 'file') { const { version } = await takeFile(req, p, { number: url.searchParams.get('number') || undefined, name }); return json(res, { to: `${at}/v/${encodeURIComponent(version.number)}` }); }
@@ -300,14 +181,14 @@ export function createApp(store, releases) {
 
   function publicPages(req, res, parts, url, c) {
     const [a, slug, tab, number] = parts, drafts = c.admin;
-    if (!a) return page(res, views.listPage(c, drafts ? store.projects({ drafts }) : c.works(), store.allGames()));
+    if (!a) return page(res, views.listPage(c, drafts ? store.projects({ drafts }) : c.works(), catalog.games()));
     if (a === 'about' && !slug) return page(res, views.aboutPage(c));
     if (a === 'updates' && !slug) return page(res, views.updatesPage(c, c.works()));
-    if (a === 'feed.xml' && !slug) return send(res, 200, 'application/atom+xml; charset=utf-8', String(views.feed(c, store.projects())));
+    if (a === 'feed.xml' && !slug) return send(res, 200, 'application/atom+xml; charset=utf-8', String(views.feed(c, c.works())));
     if (a === 'p' && slug && parts.length <= 4) {
-      const p = store.project(slug, { drafts });
+      const p = drafts ? store.project(slug, { drafts }) : catalog.project(slug);
       if (!p) return notFound(res, c);
-      const games = store.allGames();
+      const games = catalog.games();
       if (!tab) return page(res, views.projectPage(c, p, games, 'about'));
       if (tab === 'feed.xml' && !number) return send(res, 200, 'application/atom+xml; charset=utf-8', String(views.feed(c, [], p)));
       if ((tab === 'versions' || tab === 'images') && !number) return page(res, views.projectPage(c, p, games, tab));
@@ -326,8 +207,7 @@ export function createApp(store, releases) {
       const url = new URL(req.url, 'http://x');
       let parts; try { parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { throw new Bad('bad address'); }
       const isAdmin = store.hasSession(cookie(req)), lang = parts[0] === 'en' ? 'en' : 'ja';
-      let catalog;
-      const works = () => catalog ??= store.projects();
+      const works = catalog.projects;
       c = views.context({ lang, admin: isAdmin, url, works, mid: store.mid, theme: /(?:^|;\s*)theme=(light|dark)(?:;|$)/.exec(req.headers.cookie ?? '')?.[1], card: (card = siteCard(works(), lang)) => store.card(card.key) });
       if (lang === 'en') parts.shift();
       const reading = req.method === 'GET' || req.method === 'HEAD';
@@ -354,7 +234,7 @@ export function createApp(store, releases) {
       // Search engines ask for this address before they read any page.
       if (url.pathname === '/favicon.ico') return send(res, 200, 'image/x-icon', fs.readFileSync(path.join(ASSETS, 'favicon.ico')), { 'cache-control': 'public, max-age=86400' });
       if (url.pathname === '/robots.txt') return send(res, 200, 'text/plain; charset=utf-8', `User-agent: *\nDisallow: /admin\nDisallow: /files/\nDisallow: /api/\n\nSitemap: ${config.url}/sitemap.xml\n`);
-      if (url.pathname === '/sitemap.xml') return send(res, 200, 'application/xml; charset=utf-8', String(views.sitemap(store.projects())));
+      if (url.pathname === '/sitemap.xml') return send(res, 200, 'application/xml; charset=utf-8', String(views.sitemap(works())));
       // Read by the checks behind the status page.
       if (url.pathname === '/health') return send(res, 200, 'text/plain', 'ok');
       if (url.pathname === '/health/files') { const ok = store.filesOk(); return json(res, { ok }, ok ? 200 : 503); }

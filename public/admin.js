@@ -116,3 +116,10 @@ for (const f of document.querySelectorAll('.focus')) f.addEventListener('input',
   const s = f.querySelector('.cover img').style, at = `${f.x.value}% ${f.y.value}%`;
   s.objectPosition = s.transformOrigin = at; s.transform = `scale(${f.zoom.value / 100})`;
 });
+
+function revealStats() {
+  const section = document.getElementById(location.hash.slice(1));
+  if (section?.matches('details.breakdown')) section.open = true;
+}
+addEventListener('hashchange', revealStats);
+revealStats();

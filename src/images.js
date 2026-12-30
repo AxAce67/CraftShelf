@@ -1,6 +1,17 @@
+import fs from 'node:fs';
+
 // What a picture file is, read from its first bytes.
 export const imageType = b => b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) ? 'image/png' : b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg'
   : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : b.toString('latin1', 0, 4) === 'GIF8' ? 'image/gif' : null;
+
+export async function storedImageType(file) {
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const header = Buffer.alloc(16);
+    await handle.read(header, 0, header.length, 0);
+    return imageType(header);
+  } finally { await handle.close(); }
+}
 
 /** Width and height, or null when they cannot be read. */
 export function imageSize(b) {

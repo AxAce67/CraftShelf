@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { config } from './config.js';
 import { compareVersions } from './games.js';
-import { imageType } from './images.js';
+import { storedImageType } from './images.js';
 import { inspectJar } from './jar.js';
 import { Bad } from './store.js';
 
@@ -38,6 +38,22 @@ export function supports(name, info, files) {
   return { loaders, games };
 }
 
+export async function allReleases(repo, ask) {
+  let url = `https://api.github.com/repos/${repo}/releases?per_page=100`;
+  const seen = new Set(), releases = [];
+  while (url) {
+    if (new URL(url).origin !== 'https://api.github.com' || seen.has(url)) throw new Bad('GitHub のページ送りが不正です');
+    seen.add(url);
+    const response = await ask(url, { accept: 'application/vnd.github+json' });
+    releases.push(...await response.json());
+    url = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1];
+  }
+  return releases;
+}
+export function artifacts(release) {
+  return release.assets.filter(a => /\.(jar|mrpack)$/i.test(a.name) && !/-(sources|javadoc|dev)\.jar$/i.test(a.name));
+}
+
 export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
   const status = { at: null, projects: [], added: [], waiting: [], errors: [], texts: [], held: [] }; // of the latest check
   let running = null, again = null, lastRound = Date.now();
@@ -46,28 +62,6 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
     const r = await get(url, { headers: { 'user-agent': 'CraftShelf', ...headers }, signal: AbortSignal.timeout(120e3) });
     if (!r.ok) { await r.body?.cancel(); throw Object.assign(new Error(`GitHub: ${r.status}`), { status: r.status }); }
     return r;
-  }
-  function current(p) {
-    const live = store.project(p.slug, { drafts: true });
-    if (!live || live.id !== p.id || live.created !== p.created || live.source_url !== p.source_url)
-      throw new Bad('取得中に作品が変更されました');
-    return live;
-  }
-
-  async function allReleases(repo) {
-    let url = `https://api.github.com/repos/${repo}/releases?per_page=100`;
-    const seen = new Set(), releases = [];
-    while (url) {
-      if (new URL(url).origin !== 'https://api.github.com' || seen.has(url)) throw new Bad('GitHub のページ送りが不正です');
-      seen.add(url);
-      const response = await ask(url, { accept: 'application/vnd.github+json' });
-      releases.push(...await response.json());
-      url = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1];
-    }
-    return releases;
-  }
-  function artifacts(release) {
-    return release.assets.filter(a => /\.(jar|mrpack)$/i.test(a.name) && !/-(sources|javadoc|dev)\.jar$/i.test(a.name));
   }
   function changedFiles(version, release) {
     const local = new Map(version.files.map(f => [f.name, f]));
@@ -87,7 +81,7 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
       if (!a.browser_download_url.startsWith(`https://github.com/${repo}/releases/download/`)) throw new Bad(`${a.name}: 思わぬ場所のファイルです`);
       const kept = await store.keep(Readable.fromWeb((await ask(a.browser_download_url)).body));
       if (kept.size !== a.size || (a.digest && a.digest !== `sha256:${kept.hash}`)) throw new Bad(`${a.name}: 受け取ったファイルが GitHub のものと違います`);
-      const info = inspectJar(fs.readFileSync(store.blobPath(kept.hash)));
+      const info = inspectJar(await fs.promises.readFile(store.blobPath(kept.hash)));
       const support = supports(a.name, info, before);
       const inferred = !supports(a.name, info, []).games.length;
       files.push({ name: a.name, ...kept, ...support, inferred });
@@ -98,7 +92,7 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
     const notes = splitNotes(release.body), sure = !(gap && inferred) && files.every(f => f.games.length && f.loaders.length);
     // With nothing to go by (a first version), the owner checks the Minecraft versions before it goes out.
     store.tx(() => {
-      const live = current(p);
+      const live = store.currentProject(p);
       if (store.releaseSeen(p.id, release.tag_name) || live.versions.some(v => v.number === number))
         throw new Bad('取得中に同じ番号の版が作成されました');
       const channel = /alpha/i.test(number) ? 'alpha' : release.prerelease ? 'beta' : 'release';
@@ -134,7 +128,7 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
             if (!r) problems.push(`${where} がありません`);
             else {
               const { hash } = await store.keep(Readable.fromWeb(r.body), 10 << 20);
-              if (!imageType(fs.readFileSync(store.blobPath(hash)))) problems.push(`${where} は画像ではありません`);
+              if (!await storedImageType(store.blobPath(hash))) problems.push(`${where} は画像ではありません`);
               else pending.set(where, { hash });
             }
           }
@@ -151,7 +145,7 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
     const next = { body_ja: await pictures(ja, 'ja'), body_en: await pictures(en, 'en'), summary_ja: summaryOf(topJa), summary_en: summaryOf(topEn) };
     if (problems.length) throw new Bad([...new Set(problems)].join('、'));
     return store.tx(() => {
-      const live = current(p);
+      const live = store.currentProject(p);
       if (!live.sync || live.published !== p.published || live.latest?.number !== p.latest?.number ||
           Object.keys(next).some(k => live[k] !== p[k]) || JSON.stringify(live.images) !== JSON.stringify(p.images)) return 'held';
       const changed = Object.entries(next).filter(([k, v]) => v.trim() && v.replace(/\r\n/g, '\n').trim() !== live[k]);
@@ -187,8 +181,8 @@ export function releaseWatcher(store, { get = fetch, settle = SETTLE } = {}) {
       const row = { id: p.id, name: p.name, read: prev?.read, saved: prev?.saved };
       const failures = errors.length, saved = added.length + changed.length, pending = held.length;
       try {
-        const list = await allReleases(repo);
-        p = current(p);
+        const list = await allReleases(repo, ask);
+        p = store.currentProject(p);
         row.read = store.now();
         let gap = false;
         for (const r of list.reverse()) { // oldest first

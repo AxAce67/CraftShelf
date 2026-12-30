@@ -10,6 +10,7 @@
     "password": "node scripts/password.js",
     "import": "node scripts/import.js",
     "restore": "node scripts/restore.js",
+    "load": "node scripts/load.js",
     "test": "node --test"
   }
 }

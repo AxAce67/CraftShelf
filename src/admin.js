@@ -4,6 +4,7 @@ import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
 import { html, raw } from './html.js';
 import { imagesFor } from './images.js';
 import { markdown } from './markdown.js';
+import { repository, identifiers } from './statistics.js';
 import { support } from './support.js';
 import { cover, day, enc, icon, layout, script, size } from './views.js';
 
@@ -64,10 +65,10 @@ const figures = list => html`<dl class="figures">${list.map(([k, v]) => html`<di
 
 export const homePage = (c, projects, games, recent, releases, days, isImage) => {
   const todo = projects.filter(p => p.published).map(p => [p, gaps(p, isImage)]).filter(([, g]) => g.length);
-  return page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/account">ログイン情報</a><a class="button plain" href="/admin/tokens">API の鍵</a>
+  return page(c, '管理', html`<div class="bar"><h1>管理</h1><div><a class="button plain" href="/admin/stats">配布統計</a><a class="button plain" href="/admin/account">ログイン情報</a><a class="button plain" href="/admin/tokens">API の鍵</a>
 <form method="post" action="/admin/logout"><button class="button plain">ログアウト</button></form><a class="button" href="/admin/new">作品を追加</a></div></div>
 ${releases && releaseBar(releases)}
-<div class="split"><section class="panel"><h2>ダウンロード</h2>${figures([['7 日', total(days, 7)], ['30 日', total(days, 30)], ['合計', projects.reduce((n, p) => n + p.downloads, 0)]])}${chart(days)}</section>
+<div class="split"><section class="panel"><h2><a href="/admin/stats">CraftShelf のダウンロード ↗</a></h2>${figures([['7 日', total(days, 7)], ['30 日', total(days, 30)], ['合計', projects.reduce((n, p) => n + p.downloads, 0)]])}${chart(days)}</section>
 <section class="panel" id="todo"><h2>直すところ</h2>${todo.length ? html`<ul class="todo">${todo.map(([p, g]) => html`<li>${icon(p, 24)}<div><strong>${p.name}</strong>${g.map(([text, to]) => html`<a href="${to}">${text}</a>`)}</div></li>`)}</ul>` : html`<p>公開中の作品に、足りないものはありません。</p>`}</section></div>
 <div class="bar list-bar"><h2>作品 <span class="n">${projects.length}</span></h2><input type="search" data-find placeholder="作品を絞り込む" aria-label="作品を絞り込む"></div>
 <div class="scroll" id="works"><table class="grid"><thead><tr><th>作品</th><th>状態</th><th>最新版</th><th>説明文</th><th class="n">7 日</th><th class="n">30 日</th><th class="n">合計</th></tr></thead><tbody>
@@ -87,7 +88,7 @@ const work = (c, p, tab, body) => page(c, p.name, html`<p class="crumb"><a href=
 
 export function overviewPage(c, p, days, isImage) {
   const todo = gaps(p, isImage), names = [...new Set(p.versions.flatMap(v => v.files.flatMap(f => f.games)))];
-  return work(c, p, '', html`<div class="split"><section class="panel"><h2>ダウンロード</h2>${figures([['7 日', total(days, 7)], ['30 日', total(days, 30)], ['合計', p.downloads]])}${chart(days)}</section>
+  return work(c, p, '', html`<div class="split"><section class="panel"><h2><a href="/admin/stats">CraftShelf のダウンロード ↗</a></h2>${figures([['7 日', total(days, 7)], ['30 日', total(days, 30)], ['合計', p.downloads]])}${chart(days)}</section>
 <section class="panel"><h2>直すところ</h2>${todo.length ? html`<ul class="todo plain">${todo.map(([text, to]) => html`<li><a href="${to}">${text}</a></li>`)}</ul>` : html`<p>足りないものはありません。</p>`}</section></div>
 <section class="panel"><h2>今の状態</h2><dl class="state"><dt>公開</dt><dd><span>${p.published ? '公開中' : '下書き。自分にだけ見えています'}</span><form method="post" action="/admin/p/${p.slug}/publish"><input type="hidden" name="on" value="${p.published ? 0 : 1}"><button class="button plain">${p.published ? '下書きに戻す' : '公開する'}</button></form></dd>
 <dt>最新版</dt><dd>${p.latest ? html`<a href="/admin/p/${p.slug}/v/${enc(p.latest.number)}">${p.latest.number}</a><small>${day(p.latest.date)}</small>` : 'なし'}</dd>
@@ -162,3 +163,36 @@ ${fresh && html`<div class="notice">新しい鍵です。この画面を閉じ�
 <form class="panel inline" method="post" action="/admin/tokens"><label>名前<input name="name" required maxlength="60" placeholder="例: BoundPack のリリース"></label><button class="button">鍵を作る</button></form>
 ${tokens.length > 0 && html`<div class="scroll"><table class="grid"><thead><tr><th>名前</th><th>作った日</th><th>最後に使った日</th><th></th></tr></thead><tbody>${tokens.map(t => html`<tr><td>${t.name}</td><td>${day(t.created)}</td><td>${t.used ? day(t.used) : '-'}</td>
 <td class="n"><form method="post" action="/admin/tokens"><input type="hidden" name="delete" value="${t.id}"><button class="button plain danger" data-confirm="この鍵を使えなくしますか？">消す</button></form></td></tr>`)}</tbody></table></div>`}`);
+
+export function statsPage(c, projects, { sources, batches }, external) {
+  const labels = ['サイト内','ブラウザ直リンク等','旧集計','CraftMCP','他のツール','検証','検証疑い'];
+  const counts = projects.map(p => {
+    const local = Object.fromEntries(sources.filter(s => s.project_id === p.id).map(s => [s.source, s.n]));
+    const value = key => local[key] ?? 0;
+    const pending = batches.reduce((n, b) => n + b.entries.filter(e => e.project_id === p.id).length, 0);
+    return { p, value, pending, old: p.downloads - value('site') - value('browser') };
+  });
+  const sum = get => counts.reduce((n, row) => n + get(row), 0);
+  const metric = (m, id, label) => html`<td class="n" data-label="${label}">${!id ? '対象外' : !m ? '未取得' :
+    html`${m.value ?? '—'}${m.at && html`<small>${stamp(new Date(m.at).toISOString())}</small>`}${m.error && html`<small class="warn">${m.error === 'HTTP 404' ? '非公開・未取得' : m.error}${m.at ? '（前回値）' : ''}</small>`}`}</td>`;
+  return page(c, '配布統計', html`<p class="crumb"><a href="/admin">管理</a> / 配布統計</p>
+<div class="bar"><h1>配布統計</h1><form method="post" action="/admin/stats"><button class="button">外部の統計を取得</button></form></div>
+<section class="panel stats"><h2>配布先ごとの累計</h2>
+<p class="hint">各サービスの数え方が異なるため、合算していません。Bukkit と Velocity は bStats の稼働サーバー数です。日時は日本時間です。</p>
+<div class="scroll"><table class="grid"><thead><tr><th>作品</th><th class="n">CraftShelf</th><th class="n">GitHub</th><th class="n">Modrinth</th><th class="n">Bukkit</th><th class="n">Velocity</th></tr></thead><tbody>
+${counts.map(({ p }) => {
+    const [mod, stats, velocity] = identifiers(p), row = external.get(repository(p));
+    return html`<tr><td><a class="named" href="#project-${p.id}">${icon(p, 24)}${p.name}</a></td><td class="n" data-label="CraftShelf">${p.downloads}</td>
+    ${metric(row?.github, mod, 'GitHub')}${metric(row?.modrinth, mod, 'Modrinth')}${metric(row?.bstats, stats, 'Bukkit')}${metric(row?.velocity, velocity, 'Velocity')}</tr>`;
+  })}</tbody></table></div><p class="hint">取得に成功した値は 30 分間再利用します。非公開の Modrinth 作品は閲覧用の鍵が必要です。</p></section>
+<section class="panel stats"><h2>CraftShelf の取得経路</h2>
+${figures([['公開カウント', sum(r => r.p.downloads)], ['ツール・検証', sum(r => r.value('tool') + r.value('verify') + r.value('craftmcp'))], ['検証疑い', sum(r => r.pending)]])}
+<p class="hint">公開カウントはサイト内・その他のブラウザ・旧集計の合計です。経路はリクエストから推定します。旧集計には経路の記録がありません。</p>
+<div class="scroll"><table class="grid"><thead><tr><th>作品</th>${labels.map(h => html`<th class="n">${h}</th>`)}</tr></thead>
+<tbody>${counts.map(({ p, value, old, pending }) => html`<tr><td>${p.name}</td>${[value('site'),value('browser'),old,value('craftmcp'),value('tool'),value('verify'),pending].map((n, i) => html`<td class="n" data-label="${labels[i]}">${n}</td>`)}</tr>`)}</tbody></table></div>
+${batches.map(b => html`<details><summary>${b.day} の検証疑い　${b.entries.length} 件</summary><ul>${b.entries.map(e => html`<li>${e.slug} · ${e.number} · ${e.name}</li>`)}</ul></details>`)}</section>
+<section class="panel"><h2>版とファイル別の公開カウント</h2>
+${counts.map(({ p }) => html`<details class="breakdown" id="project-${p.id}"><summary>${p.name}　${p.downloads} 件</summary>
+${p.versions.map(v => html`<details><summary>v${v.number}　${v.files.reduce((n,f) => n + f.downloads, 0)} 件</summary>
+${v.files.map(f => html`<div><span>${f.name}</span><strong>${f.downloads}</strong></div>`)}</details>`)}</details>`)}</section>`);
+}

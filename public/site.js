@@ -70,6 +70,7 @@ function openDownload() {
   const form = $('#get [data-pick]'), asked = new URL(location).searchParams;
   if (!form) return;
   $('#get').showModal();
+  if (asked.has('on') || asked.has('mc')) return;
   let last = {};
   try { last = JSON.parse(localStorage.runs ?? '{}'); } catch { /* nothing kept */ }
   let other = false;
@@ -91,6 +92,12 @@ document.addEventListener('submit', e => {
 document.addEventListener('click', e => {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
   const live = e.target.closest('a[data-live]'), open = e.target.closest('[data-open]'), flip = e.target.closest('[data-toggle]');
+  if (e.target.closest('[data-reset-pick]')) {
+    e.preventDefault();
+    try { delete localStorage.runs; } catch { /* storage is off */ }
+    part(new URL($('#get [data-pick]').action), 'download');
+    return;
+  }
   if (live) { e.preventDefault(); browse(new URL(live.href)); }
   if (open && $('#get')) { e.preventDefault(); openDownload(); }
   if (flip) toggle(flip.dataset.toggle, flip.getAttribute('aria-expanded') !== 'true');
