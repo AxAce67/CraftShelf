@@ -98,17 +98,45 @@ async function draw(card) {
   }
   return new Promise(ok => canvas.toBlob(ok, 'image/png'));
 }
-(async () => {
-  const { cards, thumbs } = await (await fetch('/admin/cards')).json();
-  for (const card of cards) await fetch(`/admin/cards/${card.key}`, { method: 'PUT', body: await draw(card) });
-  for (const hash of thumbs) { // lighter copies of the pictures, for the lists and for the pages
-    const im = await picture(`/media/${hash}`).catch(() => null);
-    if (!im) continue;
-    for (const [name, width] of [['small', 640], ['mid', 1600]]) {
-      const k = Math.min(1, width / im.width), canvas = Object.assign(document.createElement('canvas'), { width: Math.round(im.width * k), height: Math.round(im.height * k) }), g = canvas.getContext('2d');
-      g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, canvas.width, canvas.height);
-      await fetch(`/admin/thumbs/${hash}/${name}`, { method: 'PUT', body: await new Promise(ok => canvas.toBlob(ok, 'image/webp', 0.86)) });
-    }
+async function save(url, body) {
+  if (!body) throw new Error('Image encoding failed');
+  const response = await fetch(url, { method: 'PUT', body });
+  if (!response.ok || !(await response.json()).ok) throw new Error(`${url} (${response.status})`);
+}
+
+async function thumbnail(hash) {
+  const im = await picture(`/media/${hash}`);
+  for (const [name, width] of [['small', 640], ['mid', 1600]]) {
+    const k = Math.min(1, width / im.width), canvas = Object.assign(document.createElement('canvas'), { width: Math.round(im.width * k), height: Math.round(im.height * k) }), g = canvas.getContext('2d');
+    g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, canvas.width, canvas.height);
+    await save(`/admin/thumbs/${hash}/${name}`, await new Promise(ok => canvas.toBlob(ok, 'image/webp', 0.86)));
   }
-  document.documentElement.dataset.cards = 'done';
-})().catch(e => console.error('link pictures:', e));
+}
+
+async function generate() {
+  const state = document.documentElement.dataset;
+  state.cards = 'running';
+  const failed = [];
+  async function attempt(key, work) {
+    try { await work(); }
+    catch (e) { failed.push(key); console.error('link pictures:', key, e); }
+  }
+  await attempt('list', async () => {
+    const response = await fetch('/admin/cards');
+    if (!response.ok) throw new Error(String(response.status));
+    const { cards, thumbs } = await response.json();
+    for (const card of cards) await attempt(card.key, async () => save(`/admin/cards/${card.key}`, await draw(card)));
+    for (const hash of thumbs) await attempt(hash, () => thumbnail(hash));
+  });
+  state.failedCards = failed.join(',');
+  state.cards = failed.length ? 'failed' : 'done';
+  if (failed.length) {
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'button plain';
+    retry.textContent = `画像の保存に失敗しました（${failed.length} 件）。再試行`;
+    retry.onclick = () => { retry.remove(); generate(); };
+    document.body.prepend(retry);
+  }
+}
+generate();

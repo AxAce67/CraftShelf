@@ -1,13 +1,14 @@
 // Takes each request to the right page, file or API call.
 import { createHash, randomBytes } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { gzip } from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import * as admin from './admin.js';
 import { allCards, siteCard } from './cards.js';
 import { checkLogin, checkPassword, hasPassword, limiter, ownerEmail, setLogin } from './auth.js';
-import { compareVersions, parseRange } from './games.js';
+import { parseRange } from './games.js';
 import { imageSize, imageType } from './images.js';
 import { inspectJar } from './jar.js';
 import { markdown } from './markdown.js';
@@ -49,7 +50,14 @@ export function createApp(store, releases) {
   const send = (res, status, type, data, headers = {}) => {
     if (/^text|json|xml|javascript/.test(type) && data.length > 1400) {
       headers = { ...headers, vary: 'accept-encoding' };
-      if (/\bgzip\b/.test(res.req.headers['accept-encoding'] ?? '')) { data = gzipSync(data); headers['content-encoding'] = 'gzip'; }
+      if (/\bgzip\b/.test(res.req.headers['accept-encoding'] ?? '')) {
+        return gzip(data, (err, bytes) => {
+          if (res.destroyed) return;
+          if (!err) headers['content-encoding'] = 'gzip';
+          res.writeHead(status, { 'content-type': type, ...headers });
+          res.end(err ? data : bytes);
+        });
+      }
     }
     res.writeHead(status, { 'content-type': type, ...headers }); res.end(data);
   };
@@ -58,26 +66,47 @@ export function createApp(store, releases) {
   const go = (res, to) => { res.writeHead(303, { location: to }); res.end(); };
 
   /** One visitor counts once a day for each file, so repeated clicks do not raise the number. */
-  function firstToday(req, file) {
-    const today = new Date().toISOString().slice(0, 10);
+  function record(key, file) {
+    const today = store.today();
     if (!counted.has(today)) { counted.clear(); counted.set(today, new Set()); }
-    const key = createHash('sha256').update(salt).update(`${ipOf(req)} ${file.id}`).digest('base64').slice(0, 16), seen = counted.get(today);
-    return !seen.has(key) && seen.size < 1e6 && !!seen.add(key);
+    const seen = counted.get(today);
+    if (seen.has(key) || seen.size >= 1e6) return;
+    store.countDownload(file, today);
+    seen.add(key);
   }
 
-  function download(req, res, slug, number, name, isAdmin) {
-    const p = store.project(slug, { drafts: isAdmin }), v = p?.versions.find(v => v.number === number), f = v?.files.find(f => f.name === name);
-    if (!f) return false;
-    const headers = {
-      'content-length': f.size, 'content-disposition': `attachment; filename="${f.name}"`, etag: `"${f.sha256}"`,
-      'cache-control': 'private, no-cache', // a cached copy would not be counted
-    };
-    if (req.headers['if-none-match'] === headers.etag) { res.writeHead(304, { etag: headers.etag }); res.end(); return true; }
-    res.writeHead(200, { 'content-type': name.endsWith('.jar') ? 'application/java-archive' : 'application/zip', ...headers });
-    if (req.method === 'HEAD') { res.end(); return true; }
-    if (!isAdmin && !isRobot(req.headers) && firstToday(req, f)) store.countDownload(p, f);
-    fs.createReadStream(store.blobPath(f.sha256)).on('error', () => res.destroy()).pipe(res);
-    return true;
+  async function streamBlob(req, res, hash, file = null, isAdmin = false) {
+    const handle = await fs.promises.open(store.blobPath(hash), 'r').catch(() => {
+      throw new Bad('File unavailable', 503);
+    });
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || !stat.size || (file && stat.size !== file.size)) throw new Bad('File unavailable', 503);
+      const etag = `"${hash}"`;
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304, { etag }); res.end(); return; }
+      const headers = { 'content-length': stat.size, etag };
+      if (file) {
+        headers['content-disposition'] = `attachment; filename="${file.name}"`;
+        headers['content-type'] = file.name.endsWith('.jar') ? 'application/java-archive' : 'application/zip';
+        headers['cache-control'] = 'private, no-cache';
+      } else {
+        const head = Buffer.alloc(16);
+        await handle.read(head, 0, head.length, 0);
+        headers['content-type'] = imageType(head) ?? 'application/octet-stream';
+        headers['cache-control'] = 'public, max-age=31536000, immutable';
+      }
+      res.writeHead(200, headers);
+      if (req.method === 'HEAD') { res.end(); return; }
+      const key = file && !isAdmin && !isRobot(req.headers) && createHash('sha256').update(salt).update(`${ipOf(req)} ${file.id}`).digest('base64').slice(0, 16);
+      const source = handle.createReadStream({ start: 0, end: stat.size - 1 });
+      if (key) res.once('finish', () => {
+        if (source.bytesRead !== file.size) return;
+        try { record(key, file); }
+        catch (e) { console.error('download count failed', e); }
+      });
+      try { await pipeline(source, res); }
+      catch (e) { if (e.code === 'ERR_STREAM_PREMATURE_CLOSE' || e.code === 'ECONNRESET') return; throw e; }
+    } finally { await handle.close(); }
   }
 
   /** Keeps an uploaded jar and adds it to a version, filling in what the sender left out. */
@@ -88,14 +117,16 @@ export function createApp(store, releases) {
     if (!number) throw new Bad('ファイルから番号を読み取れませんでした（the version number is needed）');
     const l = loaders?.length ? loaders : info.loaders;
     const all = store.allGames();
-    // Same server type in an earlier version: most likely the same Minecraft versions too.
-    const before = p.versions.flatMap(v => v.files).find(f => f.loaders.some(x => l.includes(x)));
-    const g = games ? parseRange(games, all) : info.games?.length ? info.games : before && !/\+\d/.test(name) ? before.games : info.oldest ? all.filter(v => compareVersions(v, info.oldest) >= 0) : all.slice(-1);
+    // Unknown compatibility stays blank until an editor or an explicit API request fills it in.
+    const g = games ? parseRange(games, all) : info.games ?? [];
     return store.tx(() => {
-      const existing = p.versions.find(v => v.number === number);
-      if (existing?.published && !existing.files.some(f => f.name === name && f.sha256 === kept.hash) && existing.files.some(f => f.name === name)) throw new Bad('この版にはもう同じ名前のファイルがあります', 409);
+      const existing = store.project(p.slug, { drafts: true })?.versions.find(v => v.number === number);
+      const prior = existing?.files.find(f => f.name === name);
+      const same = prior?.sha256 === kept.hash;
+      if (existing?.published && prior && !same) throw new Bad('この版にはもう同じ名前のファイルがあります', 409);
       const v = store.saveVersion(p, number, existing ? {} : { channel: channel ?? (/^0\.|beta/i.test(number) ? 'beta' : /alpha/i.test(number) ? 'alpha' : 'release') });
-      return { version: v, file: store.addFile(v, { name, ...kept, loaders: l.length ? l : ['paper'], games: g }) };
+      return { version: v, file: store.addFile(v, { name, ...kept, loaders: same && !loaders?.length && prior.loaders.length ? prior.loaders : l,
+        games: same && !games && prior.games.length ? prior.games : g }, { allowUnknown: true }) };
     });
   }
 
@@ -143,7 +174,10 @@ export function createApp(store, releases) {
     }
     if (req.method === 'PATCH' && !files) {
       let d; try { d = JSON.parse(await body(req)); } catch (e) { if (e instanceof Bad) throw e; throw new Bad('not JSON'); }
-      if (!d || typeof d !== 'object') throw new Bad('not JSON');
+      if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Bad('expected a JSON object');
+      if ('published' in d && typeof d.published !== 'boolean') throw new Bad('published: expected a boolean');
+      for (const key of ['channel', 'date', 'changelog_ja', 'changelog_en'])
+        if (key in d && typeof d[key] !== 'string') throw new Bad(key + ': expected a string');
       store.tx(() => store.saveVersion(p, number, { channel: d.channel, changelog_ja: d.changelog_ja, changelog_en: d.changelog_en, published: d.published, date: d.date }, { create: false }));
       const now = store.project(slug, { drafts: true });
       return json(res, shapeVersion(now, now.versions.find(v => v.number === number)));
@@ -266,9 +300,9 @@ export function createApp(store, releases) {
 
   function publicPages(req, res, parts, url, c) {
     const [a, slug, tab, number] = parts, drafts = c.admin;
-    if (!a) return page(res, views.listPage(c, store.projects({ drafts }), store.allGames()));
+    if (!a) return page(res, views.listPage(c, drafts ? store.projects({ drafts }) : c.works(), store.allGames()));
     if (a === 'about' && !slug) return page(res, views.aboutPage(c));
-    if (a === 'updates' && !slug) return page(res, views.updatesPage(c, store.projects()));
+    if (a === 'updates' && !slug) return page(res, views.updatesPage(c, c.works()));
     if (a === 'feed.xml' && !slug) return send(res, 200, 'application/atom+xml; charset=utf-8', String(views.feed(c, store.projects())));
     if (a === 'p' && slug && parts.length <= 4) {
       const p = store.project(slug, { drafts });
@@ -292,7 +326,9 @@ export function createApp(store, releases) {
       const url = new URL(req.url, 'http://x');
       let parts; try { parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { throw new Bad('bad address'); }
       const isAdmin = store.hasSession(cookie(req)), lang = parts[0] === 'en' ? 'en' : 'ja';
-      c = views.context({ lang, admin: isAdmin, url, works: () => store.projects(), mid: store.mid, theme: /(?:^|;\s*)theme=(light|dark)(?:;|$)/.exec(req.headers.cookie ?? '')?.[1], card: (card = siteCard(store.projects(), lang)) => store.card(card.key) });
+      let catalog;
+      const works = () => catalog ??= store.projects();
+      c = views.context({ lang, admin: isAdmin, url, works, mid: store.mid, theme: /(?:^|;\s*)theme=(light|dark)(?:;|$)/.exec(req.headers.cookie ?? '')?.[1], card: (card = siteCard(works(), lang)) => store.card(card.key) });
       if (lang === 'en') parts.shift();
       const reading = req.method === 'GET' || req.method === 'HEAD';
       if (parts[0] === 'api' && parts[1] === 'v1') { isApi = true; return await api(req, res, parts.slice(2), url); }
@@ -309,10 +345,12 @@ export function createApp(store, releases) {
         if (type && fs.existsSync(file)) return send(res, 200, type, fs.readFileSync(file), { 'cache-control': 'public, max-age=300' });
       }
       if (parts[0] === 'media' && parts.length === 2 && store.isImage(parts[1])) {
-        const data = fs.readFileSync(store.blobPath(parts[1]));
-        return send(res, 200, imageType(data) ?? 'application/octet-stream', data, { 'cache-control': 'public, max-age=31536000, immutable' });
+        return await streamBlob(req, res, parts[1]);
       }
-      if (parts[0] === 'files' && parts.length === 4 && download(req, res, parts[1], parts[2], parts[3], isAdmin)) return;
+      if (parts[0] === 'files' && parts.length === 4) {
+        const file = store.downloadFile(parts[1], parts[2], parts[3], isAdmin);
+        if (file) return await streamBlob(req, res, file.sha256, file, isAdmin);
+      }
       // Search engines ask for this address before they read any page.
       if (url.pathname === '/favicon.ico') return send(res, 200, 'image/x-icon', fs.readFileSync(path.join(ASSETS, 'favicon.ico')), { 'cache-control': 'public, max-age=86400' });
       if (url.pathname === '/robots.txt') return send(res, 200, 'text/plain; charset=utf-8', `User-agent: *\nDisallow: /admin\nDisallow: /files/\nDisallow: /api/\n\nSitemap: ${config.url}/sitemap.xml\n`);

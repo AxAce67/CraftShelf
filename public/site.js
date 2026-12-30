@@ -1,11 +1,47 @@
 // The list updates while typing or filtering, and the download window picks the right file.
 const $ = s => document.querySelector(s);
-let turn = 0, wait;
+const pending = new Map();
+let wait;
 
-async function part(url, id) {
-  const mine = ++turn, page = new DOMParser().parseFromString(await (await fetch(url)).text(), 'text/html');
-  if (mine !== turn) return false;
-  const old = document.getElementById(id), now = page.getElementById(id), focus = document.activeElement;
+async function part(url, id, retryAction) {
+  const old = document.getElementById(id);
+  if (!old) return false;
+  const request = new AbortController();
+  pending.get(id)?.abort();
+  pending.set(id, request);
+  old.querySelector('[data-retry]')?.remove();
+  old.setAttribute('aria-busy', 'true');
+  if (id === 'download') {
+    const link = old.querySelector('a.button');
+    link?.removeAttribute('href');
+    link?.setAttribute('aria-disabled', 'true');
+  }
+  let page, now;
+  try {
+    const response = await fetch(url, { signal: request.signal });
+    if (!response.ok) throw new Error(String(response.status));
+    page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    now = page.getElementById(id);
+    if (!now || (id === 'browse' ? !page.querySelector('.lang') : !now.querySelector('[data-pick]')))
+      throw new Error('Incomplete page');
+  } catch {
+    if (request.signal.aborted) return false;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'button plain';
+    retry.dataset.retry = '';
+    retry.textContent = document.documentElement.lang === 'en' ? 'Could not update. Retry' : '更新できませんでした。再試行';
+    retry.onclick = retryAction ?? (() => part(url, id));
+    old.prepend(retry);
+    return false;
+  } finally {
+    if (pending.get(id) === request) {
+      pending.delete(id);
+      old.removeAttribute('aria-busy');
+    }
+  }
+  if (request.signal.aborted) return false;
+  const focus = document.activeElement;
   const open = $('#facets')?.classList.contains('open'), key = old.contains(focus) && (focus.name || focus.dataset.param);
   old.replaceWith(now);
   if (open) toggle('facets', true);
@@ -14,7 +50,7 @@ async function part(url, id) {
 }
 async function browse(url, { push = true, replace = false } = {}) {
   try {
-    const page = await part(url, 'browse');
+    const page = await part(url, 'browse', () => browse(url, { push, replace }));
     if (!page) return;
     // Searching from the header keeps the filters: take over its hidden fields too.
     for (const h of document.querySelectorAll('.find [type=hidden]')) h.remove();
@@ -38,7 +74,7 @@ function openDownload() {
   try { last = JSON.parse(localStorage.runs ?? '{}'); } catch { /* nothing kept */ }
   let other = false;
   for (const s of form.querySelectorAll('select')) if (!asked.has(s.name) && s.value !== last[s.name] && [...s.options].some(o => o.value === last[s.name])) { s.value = last[s.name]; other = true; }
-  if (other) part(fields(form), 'download').catch(() => { location.href = fields(form); });
+  if (other) part(fields(form), 'download');
 }
 const fields = form => { const url = new URL(form.action); for (const [k, v] of new FormData(form)) if (v) url.searchParams.set(k, v); return url; };
 
@@ -46,7 +82,7 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.matches('.find [name=q]') && $('#browse')) { clearTimeout(wait); wait = setTimeout(() => browse(fields(t.form), { replace: true }), 180); }
   else if (t.dataset.param) { const url = new URL(location); t.value ? url.searchParams.set(t.dataset.param, t.value) : url.searchParams.delete(t.dataset.param); browse(url); }
-  else if (t.form?.matches('[data-pick]')) { remember(t.form); part(fields(t.form), 'download').catch(() => { location.href = fields(t.form); }); }
+  else if (t.form?.matches('[data-pick]')) { remember(t.form); part(fields(t.form), 'download'); }
 });
 document.addEventListener('submit', e => {
   if (e.target.matches('[data-pick]')) e.preventDefault();

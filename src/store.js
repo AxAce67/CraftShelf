@@ -55,10 +55,29 @@ export function openStore(dir = config.data) {
   const cache = new Map(), sizes = new Map();
   const q = sql => { let s = cache.get(sql); if (!s) cache.set(sql, s = db.prepare(sql)); return s; };
   const now = () => new Date().toISOString();
-  const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const today = (daysAgo = 0, time = Date.now()) => new Date(time + 9 * 3600e3 - daysAgo * 864e5).toISOString().slice(0, 10);
   const sha = s => createHash('sha256').update(s).digest('hex');
   const blobPath = hash => { if (!/^[0-9a-f]{64}$/.test(hash)) throw new Bad('not found', 404); return path.join(blobs, hash); };
   const tx = fn => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+
+  function iso(value) {
+    if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) throw new Bad('date: not a date');
+    return new Date(value).toISOString();
+  }
+  function refreshDate(id) {
+    q(`UPDATE projects SET updated=coalesce(
+      (SELECT max(date) FROM versions WHERE project_id=projects.id AND published=1), created)
+      WHERE id=?`).run(id);
+  }
+  // Earlier versions stored offsets as supplied. TEXT ordering needs a single time zone.
+  tx(() => {
+    for (const row of q('SELECT id,date FROM versions').all()) {
+      const normalized = iso(row.date);
+      if (row.date !== normalized) q('UPDATE versions SET date=? WHERE id=?').run(normalized, row.id);
+    }
+    q('UPDATE versions SET published=0 WHERE published=1 AND NOT EXISTS (SELECT 1 FROM files WHERE version_id=versions.id)').run();
+    for (const { id } of q('SELECT id FROM projects').all()) refreshDate(id);
+  });
 
   const text = (v, max, label) => { const s = String(v ?? '').replace(/\r\n/g, '\n').trim(); if (s.length > max) throw new Bad(`${label}: too long`); return s; };
   const link = (v, label) => { const s = text(v, 300, label); if (s && !/^https:\/\/[^\s"<>]+$/.test(s)) throw new Bad(`${label}: must start with https://`); return s; };
@@ -80,31 +99,58 @@ export function openStore(dir = config.data) {
     return sizes.get(hash);
   };
   const readFile = f => ({ ...f, loaders: JSON.parse(f.loaders), games: JSON.parse(f.games) });
+  // Fetch one set per table, regardless of the number of releases.
+  function hydrate(list, drafts, single = false) {
+    if (!list.length) return [];
+    const restrict = single ? ' AND p.id=?' : '';
+    const args = single ? [list[0].id] : [];
+    const visible = drafts ? '1' : 'p.published=1';
+    const versions = `FROM versions v JOIN projects p ON p.id=v.project_id
+      WHERE ${visible}${drafts ? '' : ' AND v.published=1'}${restrict}`;
+    const byProject = new Map(list.map(p => [p.id, { versions: [], images: [] }]));
+    const byVersion = new Map();
+    for (const v of q(`SELECT v.* ${versions} ORDER BY v.date DESC, v.id DESC`).all(...args)) {
+      const version = { ...v, files: [] };
+      byVersion.set(v.id, version);
+      byProject.get(v.project_id).versions.push(version);
+    }
+    for (const f of q(`SELECT * FROM files WHERE version_id IN (SELECT v.id ${versions}) ORDER BY id`).all(...args))
+      byVersion.get(f.version_id).files.push(readFile(f));
+    for (const i of q(`SELECT i.*, coalesce(t.small, i.sha) small, coalesce(t.mid, i.sha) mid
+        FROM images i JOIN projects p ON p.id=i.project_id LEFT JOIN thumbs t ON t.sha=i.sha
+        WHERE ${visible}${restrict} ORDER BY i.pos, i.id`).all(...args))
+      byProject.get(i.project_id).images.push({ ...i, size: sizeOf(i.sha) });
+    return list.map(p => {
+      const { versions, images } = byProject.get(p.id);
+      const files = versions.flatMap(v => v.files);
+      return {
+        ...p, categories: JSON.parse(p.categories), links: JSON.parse(p.links), versions, images,
+        latest: versions.find(v => v.published && v.files.length) ?? null,
+        games: [...new Set(files.flatMap(f => f.games))].sort(compareVersions),
+        loaders: Object.keys(LOADERS).filter(l => files.some(f => f.loaders.includes(l))),
+        downloads: files.reduce((n, f) => n + f.downloads, 0),
+      };
+    });
+  }
+  let integrity = true;
   const S = {
-    db, tx, blobPath, now,
+    db, tx, blobPath, now, today,
     close: () => { cache.clear(); db.close(); },
 
     // Projects
     projects({ drafts = false } = {}) {
       const list = q(`SELECT * FROM projects ${drafts ? '' : 'WHERE published=1'} ORDER BY updated DESC`).all();
-      return list.map(p => S.fill(p, drafts));
+      return hydrate(list, drafts);
     },
     project(slug, { drafts = false } = {}) {
       const p = q('SELECT * FROM projects WHERE slug=?').get(String(slug));
-      return p && (drafts || p.published) ? S.fill(p, drafts) : null;
+      return p && (drafts || p.published) ? hydrate([p], drafts, true)[0] : null;
     },
-    /** Adds what every page needs: versions, files, supported games and server types. */
-    fill(p, drafts) {
-      const versions = q(`SELECT * FROM versions WHERE project_id=? ${drafts ? '' : 'AND published=1'} ORDER BY date DESC, id DESC`).all(p.id)
-        .map(v => ({ ...v, files: q('SELECT * FROM files WHERE version_id=? ORDER BY id').all(v.id).map(readFile) }));
-      const files = versions.flatMap(v => v.files);
-      return {
-        ...p, categories: JSON.parse(p.categories), links: JSON.parse(p.links), versions, latest: versions.find(v => v.published && v.files.length) ?? null,
-        games: [...new Set(files.flatMap(f => f.games))].sort(compareVersions),
-        loaders: Object.keys(LOADERS).filter(l => files.some(f => f.loaders.includes(l))),
-        downloads: files.reduce((n, f) => n + f.downloads, 0),
-        images: q('SELECT i.*, coalesce(t.small, i.sha) small, coalesce(t.mid, i.sha) mid FROM images i LEFT JOIN thumbs t ON t.sha=i.sha WHERE project_id=? ORDER BY pos, id').all(p.id).map(i => ({ ...i, size: sizeOf(i.sha) })),
-      };
+    downloadFile(slug, number, name, drafts = false) {
+      return q(`SELECT p.id project_id, f.id, f.name, f.size, f.sha256 FROM projects p
+        JOIN versions v ON v.project_id=p.id JOIN files f ON f.version_id=v.id
+        WHERE p.slug=? AND v.number=? AND f.name=? AND (? OR (p.published=1 AND v.published=1))`)
+        .get(slug, number, name, Number(drafts));
     },
     saveProject(slug, d) {
       const v = {
@@ -131,8 +177,8 @@ export function openStore(dir = config.data) {
     },
     deleteProject(slug) { const n = q('DELETE FROM projects WHERE slug=?').run(slug).changes; S.sweep(); return n; },
     setIcon(id, hash) { q('UPDATE projects SET icon=? WHERE id=?').run(hash, id); S.sweep(); },
-    addImage(id, hash, { path: from = '', ja = '', en = '' } = {}) {
-      q('INSERT INTO images(project_id, sha, caption_ja, caption_en, path, pos) SELECT ?,?,?,?,?, coalesce(max(pos),0)+1 FROM images WHERE project_id=?').run(id, hash, text(ja, 200, 'caption'), text(en, 200, 'caption'), from, id);
+    addImage(id, hash, { path: from = '', ja = '', en = '', locale = 'auto' } = {}) {
+      q('INSERT INTO images(project_id, sha, caption_ja, caption_en, path, locale, pos) SELECT ?,?,?,?,?,?, coalesce(max(pos),0)+1 FROM images WHERE project_id=?').run(id, hash, text(ja, 200, 'caption'), text(en, 200, 'caption'), from, locale, id);
     },
     focusImage(id, x, y, zoom) {
       const n = [x, y, zoom].map(v => Math.round(Number(v)));
@@ -181,45 +227,64 @@ export function openStore(dir = config.data) {
       const published = d.published === undefined ? v.published : d.published ? 1 : 0;
       if (published && !old?.published && !(old && q('SELECT 1 FROM files WHERE version_id=?').get(old.id)))
         throw new Bad('add a file before publishing the version', 409);
-      const date = d.date ?? (published && !v.published ? now() : v.date);
-      if (Number.isNaN(Date.parse(date))) throw new Bad('date: not a date');
+      if (published && q(`SELECT 1 FROM files WHERE version_id=? AND
+          (json_array_length(loaders)=0 OR json_array_length(games)=0)`).get(old.id))
+        throw new Bad('対応サーバーと Minecraft のバージョンを確認してください', 409);
+      const date = d.date === undefined ? (published && !v.published ? now() : v.date) : iso(d.date);
       const ja = d.changelog_ja === undefined ? v.changelog_ja : text(d.changelog_ja, 100000, 'changelog');
       const en = d.changelog_en === undefined ? v.changelog_en : text(d.changelog_en, 100000, 'changelog');
       if (old) q('UPDATE versions SET channel=?, changelog_ja=?, changelog_en=?, published=?, date=? WHERE id=?').run(channel, ja, en, published, date, old.id);
       else q('INSERT INTO versions(project_id, number, channel, changelog_ja, changelog_en, published, date) VALUES(?,?,?,?,?,?,?)').run(project.id, number, channel, ja, en, 0, date);
-      if (published && !old.published) q('UPDATE projects SET updated=max(updated, ?) WHERE id=?').run(date, project.id);
+      if (published || old?.published) refreshDate(project.id);
       return q('SELECT * FROM versions WHERE project_id=? AND number=?').get(project.id, number);
     },
     /** GitHub releases already dealt with, so a version deleted here does not come back. */
     releaseSeen: (id, tag) => !!q('SELECT 1 FROM releases WHERE project_id=? AND tag=?').get(id, tag),
     markRelease(id, tag) { q('INSERT OR IGNORE INTO releases VALUES(?,?)').run(id, tag); },
-    deleteVersion(id) { q('DELETE FROM versions WHERE id=?').run(id); S.sweep(); },
+    deleteVersion(id) {
+      tx(() => {
+        const row = q('DELETE FROM versions WHERE id=? RETURNING project_id').get(id);
+        if (row) refreshDate(row.project_id);
+      });
+      S.sweep();
+    },
 
     // Files
-    addFile(version, { name, size, hash, loaders, games }) {
+    addFile(version, { name, size, hash, loaders, games }, { allowUnknown = false } = {}) {
       if (!/^[0-9A-Za-z][0-9A-Za-z.+_ -]{0,150}\.(jar|zip|mrpack)$/i.test(name)) throw new Bad('file name: letters and digits, ending in .jar, .zip or .mrpack');
       const l = pick(loaders, LOADERS, 'server type');
       const g = [...new Set(games)].sort(compareVersions);
       if (!g.every(isGameVersion)) throw new Bad('unknown Minecraft version');
-      if (!l.length || !g.length) throw new Bad('the server type and the Minecraft versions are needed');
+      if ((!l.length || !g.length) && (!allowUnknown || q('SELECT published FROM versions WHERE id=?').get(version.id)?.published)) throw new Bad('the server type and the Minecraft versions are needed');
       const old = q('SELECT * FROM files WHERE version_id=? AND name=?').get(version.id, name);
       if (old && old.sha256 !== hash) throw new Bad('a different file with this name is already in this version', 409);
       if (old) q('UPDATE files SET loaders=?, games=? WHERE id=?').run(JSON.stringify(l), JSON.stringify(g), old.id);
       else q('INSERT INTO files(version_id, name, size, sha256, loaders, games) VALUES(?,?,?,?,?,?)').run(version.id, name, size, hash, JSON.stringify(l), JSON.stringify(g));
       return readFile(q('SELECT * FROM files WHERE version_id=? AND name=?').get(version.id, name));
     },
-    deleteFile(id) { q('DELETE FROM files WHERE id=?').run(id); S.sweep(); },
-    countDownload(project, file) {
-      q('UPDATE files SET downloads=downloads+1 WHERE id=?').run(file.id);
-      q('INSERT INTO daily VALUES(?,?,1) ON CONFLICT DO UPDATE SET count=count+1').run(project.id, today());
+    deleteFile(id) {
+      tx(() => {
+        const row = q(`SELECT v.published, (SELECT count(*) FROM files WHERE version_id=v.id) AS n
+          FROM files f JOIN versions v ON v.id=f.version_id WHERE f.id=?`).get(id);
+        if (row?.published && row.n === 1) throw new Bad('最後のファイルを削除する前に、この版を下書きに戻してください', 409);
+        q('DELETE FROM files WHERE id=?').run(id);
+      });
+      S.sweep();
+    },
+    countDownload(file, day) {
+      tx(() => {
+        const saved = q(`UPDATE files SET downloads=downloads+1 WHERE id=? AND sha256=?
+          AND version_id IN (SELECT id FROM versions WHERE project_id=?)`).run(file.id, file.sha256, file.project_id);
+        if (saved.changes) q('INSERT INTO daily VALUES(?,?,1) ON CONFLICT DO UPDATE SET count=count+1').run(file.project_id, day);
+      });
     },
     recentDownloads(id, days) {
-      const from = new Date(Date.now() + 9 * 3600e3 - (days - 1) * 864e5).toISOString().slice(0, 10);
+      const from = today(days - 1);
       return q('SELECT coalesce(sum(count),0) n FROM daily WHERE project_id=? AND day>=?').get(id, from).n;
     },
     /** Downloads of one work, or of all, for each of the last days. */
     dailyDownloads(id, days) {
-      const day = n => new Date(Date.now() + 9 * 3600e3 - n * 864e5).toISOString().slice(0, 10);
+      const day = today;
       const found = new Map(q('SELECT day, sum(count) n FROM daily WHERE (? IS NULL OR project_id=?) AND day>=? GROUP BY day').all(id, id, day(days - 1)).map(r => [r.day, r.n]));
       return Array.from({ length: days }, (_, i) => day(days - 1 - i)).map(d => ({ day: d, n: found.get(d) ?? 0 }));
     },
@@ -255,8 +320,31 @@ export function openStore(dir = config.data) {
       S.sweep();
       return at;
     },
-    /** Whether the file of every newest version is in place. */
-    filesOk: () => S.projects().every(p => !p.latest || p.latest.files.every(f => fs.statSync(blobPath(f.sha256), { throwIfNoEntry: false })?.size === f.size)),
+    // The frequent probe checks the latest release. A background pass checks all public bytes.
+    filesOk() {
+      const rows = q(`SELECT f.sha256, f.size FROM projects p JOIN versions v ON v.id=(
+        SELECT id FROM versions WHERE project_id=p.id AND published=1 ORDER BY date DESC,id DESC LIMIT 1)
+        LEFT JOIN files f ON f.version_id=v.id WHERE p.published=1`).all();
+      return integrity && rows.every(f => {
+        if (!f.sha256) return false;
+        const stat = fs.statSync(blobPath(f.sha256), { throwIfNoEntry: false });
+        return stat?.isFile() && stat.size === f.size;
+      });
+    },
+    async verifyFiles() {
+      const failed = [];
+      for (const { sha256 } of q(`SELECT DISTINCT f.sha256 FROM files f JOIN versions v ON v.id=f.version_id
+          JOIN projects p ON p.id=v.project_id WHERE p.published=1 AND v.published=1`).all()) {
+        try {
+          const hash = createHash('sha256');
+          for await (const chunk of fs.createReadStream(blobPath(sha256))) hash.update(chunk);
+          if (hash.digest('hex') === sha256) continue;
+        } catch { /* missing or unreadable */ }
+        failed.push(sha256);
+      }
+      integrity = !failed.length;
+      return failed;
+    },
     /** Days with a copy, newest first. */
     backups: () => fs.existsSync(copies) ? fs.readdirSync(copies).map(f => /^shelf-(\d{4}-\d\d-\d\d)\.db$/.exec(f)?.[1]).filter(Boolean).sort().reverse() : [],
     /** Removes stored files nothing points to, not even a copy. Recent ones stay: they may be about to be used. */
@@ -264,7 +352,12 @@ export function openStore(dir = config.data) {
       const inUse = d => d.prepare('SELECT sha256 h FROM files UNION SELECT icon FROM projects WHERE icon IS NOT NULL UNION SELECT sha FROM images').all().map(r => r.h);
       q('DELETE FROM thumbs WHERE sha NOT IN (SELECT sha FROM images)').run();
       const used = new Set([...inUse(db), ...q('SELECT sha FROM cards UNION SELECT small FROM thumbs UNION SELECT mid FROM thumbs WHERE mid IS NOT NULL').all().map(r => r.sha)]); // cards and small copies can be made again, so copies do not hold them
-      for (const day of S.backups()) { const copy = new DatabaseSync(path.join(copies, `shelf-${day}.db`), { readOnly: true }); try { for (const h of inUse(copy)) used.add(h); } finally { copy.close(); } }
+      // Manual rollback copies live until their owner removes them.
+      const saved = fs.existsSync(copies) ? fs.readdirSync(copies).filter(f => /^(shelf-\d{4}-\d\d-\d\d|before-restore-.+)\.db$/.test(f)) : [];
+      for (const name of saved) {
+        const copy = new DatabaseSync(path.join(copies, name), { readOnly: true });
+        try { for (const h of inUse(copy)) used.add(h); } finally { copy.close(); }
+      }
       for (const f of fs.readdirSync(blobs)) if (!used.has(f) && Date.now() - fs.statSync(path.join(blobs, f)).mtimeMs > age) fs.rmSync(path.join(blobs, f));
     },
 

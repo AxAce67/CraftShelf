@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>CraftShelf browser checks</title>
+<body>
+<output>Running</output>
+<details class="theme"></details>
+<div id="browse"><span>Original</span></div>
+<div id="download"><form data-pick></form><a class="button" href="old">Download</a></div>
+<script>
+// Local fixtures only. Open this file in a browser, no server or credentials needed.
+const state = document.documentElement.dataset;
+const requests = [];
+let failed = true;
+window.fetch = async (url, options) => {
+  if (url === '/admin/cards') return Response.json({ cards: [{ key: 'cover', icons: [], title: 'Demo', text: 'Test', address: 'test', lang: 'en' }], thumbs: failed ? ['a', 'b'] : ['a'] });
+  if (url === '/admin/cards/cover') return Response.json({ ok: !failed }, { status: failed ? 503 : 200 });
+  if (url.startsWith('/admin/thumbs/')) {
+    requests.push(url);
+    if (failed && url.endsWith('/a/mid')) return new Response('', { status: 500 });
+    return Response.json({ ok: true });
+  }
+  if (url === 'error') return new Response('Error', { status: 503 });
+  if (url === 'incomplete') return new Response('<main></main>');
+  if (url === 'late') await new Promise(resolve => setTimeout(resolve, 30));
+  return new Response('<div id="download"><form data-pick></form><a class="button" href="' + url + '">Download</a></div>');
+};
+HTMLCanvasElement.prototype.toBlob = function (done, type) { done(new Blob(["fixture"], { type })); };
+const Pixel = window.Image;
+window.Image = function () {
+  const img = new Pixel();
+  Object.defineProperty(img, 'src', { set() { img.setAttribute('src', 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='); } });
+  return img;
+};
+</script>
+<script src="../public/site.js"></script>
+<script src="../public/card.js"></script>
+<script>
+(async () => {
+  function check(ok, reason) { if (!ok) throw new Error(reason); }
+  const delay = () => new Promise(resolve => setTimeout(resolve, 10));
+  async function settled() {
+    for (let i = 0; i < 150 && state.cards === 'running'; i++) await delay();
+  }
+  for (const url of ['error', 'incomplete']) {
+    await part(url, 'browse');
+    check($('#browse span')?.textContent === 'Original' && $('#browse [data-retry]'), 'list lost');
+  }
+  const loading = part('error', 'download');
+  check(!$('#download a[href]') && $('#download [aria-disabled]'), 'old file still clickable');
+  await loading;
+  check($('#download [data-retry]') && !$('#download a[href]'), 'download retry missing');
+  const late = part('late', 'download');
+  await part('latest', 'download');
+  await late;
+  check($('#download a').getAttribute('href') === 'latest', 'stale download');
+  await settled();
+  check(state.cards === 'failed' && state.failedCards === 'cover,a', 'failed image not recorded');
+  check(requests.includes('/admin/thumbs/b/mid'), 'second image skipped');
+  failed = false;
+  document.body.firstElementChild.click();
+  await settled();
+  check(state.cards === 'done' && !state.failedCards && requests.length === 6, 'retry failed');
+  $('output').textContent = 'PASS';
+})().catch(e => { document.querySelector('output').textContent = 'FAIL ' + e.message; });
+</script></body></html>

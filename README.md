@@ -34,6 +34,11 @@ All data (works, jars, pictures, download counts) is in `data/`. Backing up that
 Once a day a copy of the database is made in `data/backups/`, and 7 days are kept. If you copy `data/` while the site is running, this copy is always usable.
 To go back, stop the site and run `npm run restore` (lists the days) or `npm run restore -- 2026-12-22`.
 
+Before switching databases, the restore command checks the copy and verifies the SHA-256 of every distribution file and original image. If a check fails, the current database stays in place.
+To undo a restore, stop the site and run `npm run restore --` followed by the exact `before-restore-…db` filename printed during the restore, without the directory.
+These rollback copies and the files they reference stay outside the seven-day rotation. Remove the rollback copies manually when you no longer need them.
+
+
 ## Run it with Docker
 
 ```bash
@@ -74,7 +79,14 @@ The data is in `/data`.
 | `scripts/import.js` | Takes in the plugins from the folders next to this one |
 | `texts/` | The first descriptions and changelogs. Only used to fill an empty site; after that they are edited in the admin pages |
 
-The same person downloading the same file many times in a day is counted once. Crawlers are not counted.
+Downloads count when the server finishes sending the file. Crawlers and admin requests are excluded. A given IP address counts once per file per day in Japan. Duplicate checks use memory only, so a restart can count a visitor again that day.
+
+`/health/files` checks the presence and size of files in the latest public releases. At startup and every 24 hours, a background task verifies SHA-256 for all public downloads. A mismatch makes the endpoint return 503 until a clean scan. Failed scans retry after 10 minutes.
+
+With automatic sync enabled, `/health/releases` returns 503 after three consecutive import failures or three consecutive description holds for any project. See the admin page for details. A restart clears the streaks.
+
+Run `npm test` for server tests. Open `test/browser.html` in a browser and look for `PASS` to check failed requests and retries with local fixtures.
+
 To publish from GitHub releases automatically, see [docs/releases.md](docs/releases.md).
 
 ## License

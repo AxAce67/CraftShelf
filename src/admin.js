@@ -2,6 +2,7 @@
 import { config } from './config.js';
 import { CATEGORIES, CHANNELS, LOADERS, TYPES, formatRange } from './games.js';
 import { html, raw } from './html.js';
+import { imagesFor } from './images.js';
 import { markdown } from './markdown.js';
 import { support } from './support.js';
 import { cover, day, enc, icon, layout, script, size } from './views.js';
@@ -30,6 +31,7 @@ const releaseBar = r => html`<section id="releases" class="releases" data-added=
 <form method="post" action="/admin/releases" data-check><button class="button plain">今すぐ確認</button></form></div>
 ${r.waiting.length > 0 && html`<p class="pending">${r.waiting.join('、')} は公開されたばかりです。ファイルがそろうのを待って、5 分ほどで自動で追加します。</p>`}
 ${r.held.length > 0 && html`<p class="pending">${r.held.join('、')} は次の版の準備中です。説明文は、その版が載ってから取り込みます。</p>`}
+${r.projects.filter(row => row.failures || row.held).map(row => html`<p class="pending">${row.name}　一覧取得 ${row.read ? stamp(row.read) : '未取得'}　最終保存 ${row.saved ? stamp(row.saved) : 'なし'}　連続失敗 ${row.failures} 回　連続保留 ${row.held} 回</p>`)}
 ${r.errors.length > 0 && html`<div class="error" role="alert"><p>取り込めなかったものがあります。次の確認でまた試します。</p><ul>${r.errors.map(e => html`<li>${e}</li>`)}</ul></div>`}</section>`;
 
 /** What a work still lacks, each with the page that mends it. */
@@ -104,10 +106,15 @@ ${lang('ja', '日本語')}${lang('en', '英語')}${!auto && saveBar}</form>`);
 }
 const saveBar = html`<div class="save"><span></span><button class="button">保存</button></div>`;
 
+function covers(p) {
+  const ja = imagesFor(p.images, 'ja')[0], en = imagesFor(p.images, 'en')[0];
+  return ja === en ? (ja ? [[ja, '日本語・英語']] : []) : [[ja, '日本語'], [en, '英語']].filter(([image]) => image);
+}
+
 export const imagesPage = (c, p) => work(c, p, 'images', html`<section class="panel"><h2>アイコン</h2><div class="media">${icon(p, 72)}<button type="button" class="button plain" data-pick="icon" data-slug="${p.slug}">アイコンを変える</button></div></section>
 <section class="panel"><h2>画像</h2><div class="drop" data-drop="image" data-slug="${p.slug}"><strong>画像をここに置く</strong><span>各言語で最初の画像を一覧にも表示します。GitHub の画像は -ja と -en を拡張子の前に付けると自動で切り替わります。</span><button type="button" class="button plain">ファイルを選ぶ</button><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></div>
-${p.images[0] && html`<form class="focus" method="post" action="/admin/p/${p.slug}/image" data-guard><input type="hidden" name="id" value="${p.images[0].id}"><span class="cover">${cover(p.images[0])}</span>
-<div><h3>一覧に出す部分</h3>${[['zoom', '拡大', 100, 400], ['x', '横の位置', 0, 100], ['y', '縦の位置', 0, 100]].map(([name, label, min, max], n) => html`<label>${label}<input type="range" name="${name}" min="${min}" max="${max}" value="${(p.images[0].focus || '50 50 100').split(' ')[[2, 0, 1][n]]}"></label>`)}</div>${saveBar}</form>`}
+${covers(p).map(([image, language]) => html`<form class="focus" method="post" action="/admin/p/${p.slug}/image" data-guard><input type="hidden" name="id" value="${image.id}"><span class="cover">${cover(image)}</span>
+<div><h3>一覧に出す部分（${language}）</h3>${[['zoom', '拡大', 100, 400], ['x', '横の位置', 0, 100], ['y', '縦の位置', 0, 100]].map(([name, label, min, max], n) => html`<label>${label}<input type="range" name="${name}" min="${min}" max="${max}" value="${(image.focus || '50 50 100').split(' ')[[2, 0, 1][n]]}"></label>`)}</div>${saveBar}</form>`)}
 ${p.images.map((i, n) => html`<form class="picture" method="post" action="/admin/p/${p.slug}/image"><a href="/media/${i.sha}" target="_blank"><img src="/media/${i.small}" alt="" loading="lazy"></a><input type="hidden" name="id" value="${i.id}">
 <div><label>ギャラリーの表示<select name="locale">${[['auto','自動'],['both','両方'],['ja','日本語のみ'],['en','英語のみ'],['hidden','一覧に出さない']].map(([value,label]) => html`<option value="${value}"${on(value === i.locale,'selected')}>${label}</option>`)}</select></label><label>説明（日本語）<input name="caption_ja"' value="${i.caption_ja}" maxlength="200"></label><label>説明（英語）<input name="caption_en" value="${i.caption_en}" maxlength="200"></label></div>
 <div class="acts"><button class="button plain">保存</button><button class="button plain" name="move" value="-1" aria-label="前へ" title="前へ"${on(n === 0, 'disabled')}>↑</button><button class="button plain" name="move" value="1" aria-label="後ろへ" title="後ろへ"${on(n === p.images.length - 1, 'disabled')}>↓</button><button class="button plain" name="move" value="0"${on(n === 0, 'disabled')}>先頭へ</button><button class="button plain danger" name="delete" value="1" data-confirm="この画像を消しますか？">消す</button></div></form>`)}</section>`);
@@ -136,6 +143,7 @@ export function versionForm(c, p, v, games) {
 <div class="bar"><h1>${p.name} ${v.number} ${!v.published && html`<span class="badge draft">下書き</span>`}</h1></div>
 <section class="panel"><h2>ファイル</h2>${v.files.map(f => html`<form class="file" method="post" action="/admin/p/${p.slug}/v/${enc(v.number)}/file"><input type="hidden" name="id" value="${f.id}">
 <div><strong>${f.name}</strong> <small>${size(f.size)}・${f.downloads} 回</small></div>
+${(!f.loaders.length || !f.games.length) && html`<p>公開する前に、対応サーバーと Minecraft のバージョンを指定して保存してください。</p>`}
 <fieldset><legend>対応サーバー</legend>${Object.entries(LOADERS).map(([k, l]) => html`<label class="check"><input type="checkbox" name="loaders" value="${k}"${on(f.loaders.includes(k), 'checked')}>${l}</label>`)}</fieldset>
 <label>対応する Minecraft（例: 1.21.8-26.3, 1.20.6）<input name="games" value="${range(f)}" required></label>
 <div class="actions"><button class="button plain">保存</button><button class="button plain danger" name="delete" value="1" formnovalidate data-confirm="${f.name} を消しますか？">消す</button></div></form>`)}

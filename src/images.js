@@ -30,11 +30,13 @@ export function imagesFor(images, lang) {
   const selected = new Map();
   for (const image of images) {
     const mode = image.locale || 'auto';
-    if (mode === 'hidden' || (mode === 'ja' || mode === 'en') && mode !== lang) continue;
-    const match = mode === 'auto' && image.path?.match(/-(ja|en)(?=\.[^.\/]+$)/);
+    if (mode === 'hidden') continue;
+    const match = image.path?.match(/-(ja|en)(?=\.[^.\/]+$)/);
     const key = match ? image.path.replace(/-(ja|en)(?=\.[^.\/]+$)/, '') : image.path || image;
-    const priority = !match ? 1 : match[1] === lang ? 2 : 0;
-    if (!selected.has(key) || priority > selected.get(key).priority) selected.set(key, { image, priority });
+    if (!selected.has(key)) selected.set(key, { priority: -1 });
+    if ((mode === 'ja' || mode === 'en') && mode !== lang) continue;
+    const priority = mode === lang ? 3 : mode === 'both' || !match ? 1 : match[1] === lang ? 2 : 0;
+    if (priority > selected.get(key).priority) selected.set(key, { image, priority });
   }
-  return Array.from(selected.values(), entry => entry.image);
+  return Array.from(selected.values(), entry => entry.image).filter(Boolean);
 }

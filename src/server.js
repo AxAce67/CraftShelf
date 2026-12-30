@@ -11,6 +11,16 @@ server.requestTimeout = 10 * 60e3; // room for large uploads
 server.listen(config.port, config.host, () => console.log(`${config.name}: http://${config.host}:${config.port}`));
 const backup = () => { try { store.backup(); } catch (e) { console.error(new Date().toISOString(), 'backup failed', e); } };
 backup();
+async function verify() {
+  let delay = 600e3;
+  try {
+    const failed = await store.verifyFiles();
+    if (failed.length) console.error(new Date().toISOString(), 'damaged downloads', failed);
+    else delay = 24 * 3600e3;
+  } catch (e) { console.error(new Date().toISOString(), 'verification failed', e); }
+  setTimeout(verify, delay).unref();
+}
+void verify();
 setInterval(backup, 600e3).unref(); // makes a copy only when the day has none yet
 if (config.releaseMinutes > 0) {
   const check = () => releases.check().catch(e => console.error(new Date().toISOString(), 'release check failed', e));

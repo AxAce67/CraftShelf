@@ -4,6 +4,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CATEGORIES } from '../src/games.js';
+import { changelogOf } from '../src/releases.js';
 import { openStore } from '../src/store.js';
 
 const root = path.resolve(import.meta.dirname, '..', '..'), from = process.argv[2];
@@ -11,6 +13,7 @@ if (!from) { console.error('使い方: npm run import -- <Modrinth の JSON が�
 const store = openStore();
 
 function jars(dir, out = new Map(), any = false) {
+  if (!fs.existsSync(dir)) return out;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory() && !['node_modules', '.git', 'run'].includes(e.name)) jars(p, out, any);
@@ -23,8 +26,7 @@ const words = (slug, file) => { const at = path.join(import.meta.dirname, '..', 
 const changes = (dir, number) => {
   const at = path.join(root, dir, 'CHANGELOG.md');
   if (!fs.existsSync(at)) return '';
-  const part = fs.readFileSync(at, 'utf8').split(/^(?=## )/m).find(s => s.startsWith(`## ${number}`));
-  return part ? part.replace(/^.*\n/, '').trim() : '';
+  return changelogOf(fs.readFileSync(at, 'utf8'), number);
 };
 // Every page here is about Minecraft servers, so these say only what each one does.
 const SHORT = {
@@ -39,20 +41,21 @@ const SHORT = {
 };
 // Versions before a rewrite, with faults serious enough not to offer them again.
 const SKIP = new Set(['japanesechat 1.0', 'servertransfer 1.0']);
-const older = path.join(from, 'releases'), put = f => store.keep(fs.createReadStream(f));
+const older = jars(path.join(from, 'releases'), new Map(), true);
+const put = f => store.keep(fs.createReadStream(f));
 
 for (const m of JSON.parse(fs.readFileSync(path.join(from, 'mr-projects.json'), 'utf8'))) {
   const dir = m.source_url.split('/').pop(), slug = m.slug.replace(/-plugin$/, '');
-  const old = store.project(slug, { drafts: true }), have = jars(path.join(root, dir), fs.existsSync(older) ? jars(older, undefined, true) : undefined);
+  const old = store.project(slug, { drafts: true }), have = jars(path.join(root, dir), new Map(older));
   const versions = new Map();
   for (const v of JSON.parse(fs.readFileSync(path.join(from, `mr-v-${m.id}.json`), 'utf8'))) {
     const n = v.version_number.replace(/\+.*/, '');
-    if (SKIP.has(`${slug} ${n}`) || old?.versions.some(x => x.number === n)) continue;
+    if (SKIP.has(`${slug} ${n}`) || v.status !== 'listed') continue;
     if (!versions.has(n)) versions.set(n, []);
     versions.get(n).push(v);
   }
   if (!old) store.saveProject(null, {
-    slug, name: m.title, type: 'plugin', categories: m.categories, license: m.license.id, source_url: m.source_url,
+    slug, name: m.title, type: m.project_type === 'mod' ? 'mod' : 'plugin', categories: (m.categories ?? []).filter(k => Object.hasOwn(CATEGORIES, k)), license: m.license.id, source_url: m.source_url,
     modrinth_url: m.status === 'approved' ? `https://modrinth.com/plugin/${m.slug}` : '', summary_ja: SHORT[slug]?.[0], summary_en: SHORT[slug]?.[1] ?? m.description, body_ja: words(slug, 'ja.md'), body_en: words(slug, 'en.md') || m.body,
   });
   const p = store.project(slug, { drafts: true });
@@ -61,15 +64,32 @@ for (const m of JSON.parse(fs.readFileSync(path.join(from, 'mr-projects.json'), 
   let added = 0;
   for (const [number, list] of versions) {
     const files = list.flatMap(v => v.files.map(f => ({ ...f, v, at: have.get(f.hashes.sha512) })));
-    if (!files.every(f => f.at)) { console.log(`${slug} ${number}: 公開済みと同じ jar が手元にそろわないので飛ばします`); continue; }
-    const date = list.map(x => x.date_published).sort()[0];
-    const v = store.saveVersion(p, number, { channel: list[0].version_type, changelog_ja: words(slug, `${number}.ja.md`), changelog_en: words(slug, `${number}.en.md`) || changes(dir, number) || list[0].changelog, date });
-    for (const f of files.sort((a, b) => a.filename.localeCompare(b.filename))) { const k = await put(f.at); store.addFile(v, { name: f.filename, ...k, loaders: f.v.loaders, games: f.v.game_versions }); }
-    store.saveVersion(p, number, { published: true, date });
+    const previous = p.versions.find(v => v.number === number);
+    if (previous) {
+      const names = new Set(previous.files.map(f => f.name));
+      const missing = files.filter(f => !names.has(f.filename)).map(f => f.filename);
+      if (missing.length) console.log(`${slug} ${number}: 既存の版に不足しているファイル: ${missing.join('、')}`);
+      continue;
+    }
+    if (!files.length || !files.every(f => f.at)) { console.log(`${slug} ${number}: 公開済みと同じ jar が手元にそろわないので飛ばします`); continue; }
+    const date = list.map(x => new Date(x.date_published).toISOString()).sort()[0];
+    const pending = [];
+    for (const f of files.sort((a, b) => a.filename.localeCompare(b.filename))) {
+      const kept = await put(f.at);
+      const digest = createHash('sha512').update(fs.readFileSync(store.blobPath(kept.hash))).digest('hex');
+      if (digest !== f.hashes.sha512) throw new Error(`${f.filename}: 取り込み中に内容が変わりました`);
+      pending.push({ name: f.filename, ...kept, loaders: f.v.loaders, games: f.v.game_versions });
+    }
+    store.tx(() => {
+      const live = store.project(slug, { drafts: true });
+      if (live?.id !== p.id || live.created !== p.created || live.versions.some(v => v.number === number))
+        throw new Error(`${slug} ${number}: 取り込み中に作品または版が変更されました`);
+      const v = store.saveVersion(p, number, { channel: list[0].version_type, changelog_ja: words(slug, `${number}.ja.md`), changelog_en: words(slug, `${number}.en.md`) || changes(dir, number) || list[0].changelog, date });
+      for (const file of pending) store.addFile(v, file);
+      store.saveVersion(p, number, { published: true, date });
+    });
     added++;
   }
-  if (added) store.saveProject(slug, { ...store.project(slug, { drafts: true }), published: true });
-  store.db.prepare('UPDATE projects SET updated=coalesce((SELECT max(date) FROM versions WHERE project_id=projects.id), updated) WHERE id=?').run(p.id);
   console.log(`${slug}: ${added ? `${added} 版を追加` : "追加なし"}`);
 }
 // Not released anywhere yet, so these stay drafts.

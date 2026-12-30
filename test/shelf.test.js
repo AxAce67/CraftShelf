@@ -263,11 +263,11 @@ test('A new GitHub release is added once, and never comes back after it is delet
   store.saveProject(null, { slug: 'watched', name: 'Watched', type: 'plugin', published: true, source_url: 'https://github.com/AxAce67/Watched' });
   const old = store.saveVersion(store.project('watched'), '1.0.0', {});
   store.addFile(old, { name: 'Watched-1.0.0.jar', size: 1, hash: '0'.repeat(64), loaders: ['paper', 'purpur'], games: ['1.21.8', '26.3'] });
-  store.saveVersion(store.project('watched'), '1.0.0', { published: true });
+  store.saveVersion(store.project('watched'), '1.0.0', { published: true, date: '2026-01-01' });
   const file = jar('1.1.0'), at = 'https://github.com/AxAce67/Watched/releases/download/v1.1.0/Watched-1.1.0.jar';
   let digest = 'sha256:' + 'f'.repeat(64);
   const release = tag => ({ tag_name: tag, draft: false, prerelease: true, published_at: '2026-01-02T00:00:00Z', body: '', assets: [{ name: 'Watched-1.1.0.jar', size: file.length, digest, browser_download_url: at }] });
-  const get = async url => url.includes('api.github.com') ? Response.json([release('v1.1.0'), release('v1.0.0')])
+  const get = async url => url.includes('api.github.com') ? Response.json([release('v1.1.0'), { ...release('v1.0.0'), assets: [{ name: 'Watched-1.0.0.jar', size: 1, digest: 'sha256:' + '0'.repeat(64) }] }])
     : url === at ? new Response(file) : new Response('## 1.1.0\n\n- New', { status: 200 });
   const early = releaseWatcher(store, { get, settle: Date.now() - Date.parse('2026-01-02') + 60e3 });
   await early.check();
@@ -418,4 +418,416 @@ test('Gallery language applies to the list, main picture and full gallery, but n
   }
   const edit = await (await call('GET', '/admin/p/localized/images', undefined, h)).text();
   assert.ok(edit.includes(first.sha) && edit.includes(second.sha));
+  const ids = html => [...html.matchAll(/class="focus"[^>]*><input type="hidden" name="id" value="(\d+)"/g)].map(m => Number(m[1]));
+  assert.deepEqual(ids(edit), [first.id, second.id]);
+  await call('POST', '/admin/p/localized/image', new URLSearchParams({ id: second.id, x: 12, y: 42, zoom: 150 }), h);
+  assert.equal(projectCard(store.project('localized'), 'en').focus, '12 42 150');
+  assert.notEqual(projectCard(store.project('localized'), 'ja').focus, '12 42 150');
+  await set(first.id, 'hidden'); await set(second.id, 'both');
+  assert.deepEqual(ids(await (await call('GET', '/admin/p/localized/images', undefined, h)).text()), [second.id]);
+});
+
+function sandbox(t) {
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-sync-'));
+  const s = openStore(at);
+  t.after(() => { if (s.db.isOpen) s.close(); fs.rmSync(at, { recursive: true, force: true }); });
+  s.saveProject(null, { slug: 'demo', name: 'Demo', type: 'plugin', published: true, source_url: 'https://github.com/AxAce67/Demo' });
+  const current = () => s.project('demo', { drafts: true });
+  const run = (day = '2026-01-01') => execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../scripts/restore.js'), day],
+    { env: { ...process.env, DATA_DIR: at }, stdio: 'pipe' });
+  const keep = bytes => s.keep((async function* () { yield bytes; })());
+  return { s, current, at, run, keep };
+}
+
+function mockSync(s, { list = [], files = {}, during = () => {} }) {
+  return releaseWatcher(s, { settle: 0, get: async url => {
+    if (url.includes('api.github.com')) return Response.json(list);
+    const key = url.split('/').at(-1);
+    during(key);
+    return files[key] ? new Response(files[key]) : new Response('', { status: 404 });
+  } });
+}
+
+const image = Buffer.from('GIF89a12345678');
+const artifact = jar('2.0');
+const tag = { tag_name: 'v2.0', published_at: '2026-02-01T00:00:00Z', assets: [{
+  name: 'Demo-2.0.jar', size: artifact.length, browser_download_url: 'https://github.com/AxAce67/Demo/releases/download/v2.0/Demo-2.0.jar',
+}] };
+
+test('Turning off sync and publication during image fetch wins', async t => {
+  const { s, current } = sandbox(t);
+  await mockSync(s, { files: { 'en.md': '![a](a.gif)', 'a.gif': image }, during(key) {
+    if (key === 'a.gif') s.saveProject('demo', { ...current(), published: false, sync: false, body_en: 'manual' });
+  } }).check();
+  const p = current();
+  assert.deepEqual([p.published, p.sync, p.body_en, p.images.length], [0, 0, 'manual', 0]);
+});
+
+test('A draft created during the download is not merged with a release', async t => {
+  const { s, current } = sandbox(t);
+  await mockSync(s, { list: [tag], files: { 'Demo-2.0.jar': artifact }, during(key) {
+    if (key.endsWith('.jar')) s.saveVersion(current(), '2.0', { changelog_en: 'draft' });
+  } }).check();
+  const [v] = current().versions;
+  assert.deepEqual([v.published, v.changelog_en, v.files.length], [0, 'draft', 0]);
+});
+
+test('A missing picture rolls back all gallery changes, and untranslated pages keep their media', async t => {
+  const { s, current, keep } = sandbox(t);
+  const { hash } = await keep(Buffer.from('GIF89aoriginal'));
+  s.addImage(current().id, hash, { path: 'docs/description/a.gif' });
+  s.saveProject('demo', { ...current(), body_ja: '![old](/media/' + hash + ')' });
+  const before = current(), files = { 'en.md': '![a](a.gif) ![b](b.gif)', 'a.gif': image };
+  const watcher = mockSync(s, { files });
+  assert.equal((await watcher.check()).errors.length, 1);
+  assert.deepEqual(current(), before);
+  files['b.gif'] = image;
+  assert.deepEqual((await watcher.check()).errors, []);
+  assert.equal(current().body_ja, before.body_ja);
+  assert.ok(s.isImage(hash));
+  assert.match(current().body_en, /media/);
+});
+
+test('A failed tag does not block the next tag or lend it unverified compatibility', async t => {
+  const { s, current, keep } = sandbox(t);
+  const v = s.saveVersion(current(), '1.0', {});
+  s.addFile(v, { name: 'Demo-1.0.jar', ...await keep(jar('1.0')), loaders: ['paper'], games: ['1.21.8'] });
+  s.saveVersion(current(), '1.0', { published: true });
+  const watcher = mockSync(s, { list: [tag, { ...tag, tag_name: 'v1.5', assets: [] }], files: { 'Demo-2.0.jar': artifact } });
+  const r = await watcher.check();
+  assert.equal(r.errors.length, 1);
+  assert.equal(r.added.length, 1);
+  assert.equal(current().versions.find(x => x.number === '2.0').published, 0);
+  assert.equal((await watcher.check()).added.length, 0);
+});
+
+test('The pre-restore copy keeps its own files through cleanup', async t => {
+  const { s, current, at, run, keep } = sandbox(t);
+  const original = await keep(Buffer.from('GIF8original'));
+  const thumb = await keep(Buffer.from('GIF8thumb'));
+  s.addImage(current().id, original.hash);
+  s.setThumb(original.hash, original.hash, thumb.hash);
+  s.backup('2026-01-01');
+  fs.unlinkSync(s.blobPath(thumb.hash));
+  const { hash } = await keep(image);
+  s.setIcon(current().id, hash);
+  s.close();
+  run();
+  const back = openStore(at);
+  try {
+    assert.deepEqual(back.wantThumbs(), [original.hash]);
+    const restored = () => back.project('demo').images[0];
+    assert.equal(restored().mid, original.hash);
+    assert.equal(restored().small, original.hash);
+    const fresh = await back.keep((async function* () { yield Buffer.from('GIF8fresh'); })());
+    back.setThumb(original.hash, fresh.hash, fresh.hash);
+    assert.deepEqual(back.wantThumbs(), []);
+    assert.equal(restored().mid, fresh.hash);
+    back.sweep(-1);
+    assert.ok(fs.existsSync(back.blobPath(hash)));
+  } finally { back.close(); }
+  const saved = fs.readdirSync(path.join(at, 'backups')).find(f => f.startsWith('before-restore-'));
+  assert.ok(saved);
+  run(saved);
+  const restored = openStore(at);
+  try { assert.equal(restored.project('demo').icon, hash); } finally { restored.close(); }
+});
+
+test('Missing files or a damaged copy leave the current database in place', async t => {
+  const { s, current, at, run, keep } = sandbox(t);
+  const { hash } = await keep(image);
+  s.setIcon(current().id, hash);
+  const copy = s.backup('2026-01-01');
+  s.setIcon(current().id, null);
+  s.close();
+  fs.unlinkSync(s.blobPath(hash));
+  for (const problem of ['missing', 'same size', 'bad database']) {
+    if (problem === 'same size') fs.writeFileSync(s.blobPath(hash), Buffer.alloc(image.length));
+    if (problem === 'bad database') fs.writeFileSync(copy, 'broken');
+    assert.throws(run);
+    const back = openStore(at);
+    try { assert.equal(back.project('demo').icon, null); } finally { back.close(); }
+  }
+});
+
+test('A rejected caption rolls back earlier image inserts in the same transaction', async t => {
+  const { s, current } = sandbox(t);
+  const files = { 'en.md': `![ok](a.gif) ![${'x'.repeat(201)}](b.gif)`, 'a.gif': image, 'b.gif': image };
+  const r = await mockSync(s, { files }).check();
+  assert.match(r.errors[0], /caption/);
+  assert.equal(current().images.length, 0);
+  assert.equal(current().body_en, '');
+});
+
+test('A self-contained release after a failed tag can still be published', async t => {
+  const { s, current } = sandbox(t);
+  const mod = zip('fabric.mod.json', JSON.stringify({ id: 'demo', version: '2.0', depends: { minecraft: '1.21.8' } }));
+  const release = { ...tag, assets: [{ ...tag.assets[0], size: mod.length }] };
+  await mockSync(s, { list: [release, { ...tag, tag_name: 'v1.5', assets: [] }], files: { 'Demo-2.0.jar': mod } }).check();
+  assert.equal(current().latest.number, '2.0');
+  assert.deepEqual(current().latest.files[0].games, ['1.21.8']);
+});
+
+test('The current manifest decides Folia support in both directions', () => {
+  for (const folia of [true, false]) {
+    const list = enabled => ['paper', 'purpur', ...(enabled ? ['folia'] : [])];
+    const old = { name: 'Demo-1.0.jar', loaders: list(!folia), games: ['1.21.8'] };
+    const info = inspectJar(zip('plugin.yml', `name: Demo\nfolia-supported: ${folia}\n`));
+    assert.deepEqual(supports('Demo-2.0.jar', info, [old]).loaders, list(folia));
+  }
+});
+
+function publishAt(s, p, number, date) {
+  const v = s.saveVersion(p, number, {});
+  const file = s.addFile(v, { name: 'Demo.jar', hash: 'a'.repeat(64), size: 12, loaders: ['paper'], games: ['1.21.8'] });
+  s.saveVersion(p, number, { date, published: true });
+  return { v, file };
+}
+
+test('Offsets sort by instant and old dates are migrated when reopening', t => {
+  const { s, current, at } = sandbox(t);
+  const first = publishAt(s, current(), '1', '2025-01-01T09:00:00+09:00');
+  publishAt(s, current(), '2', '2025-01-01T01:00:00Z');
+  assert.equal(current().latest.number, '2');
+  s.db.prepare('UPDATE versions SET date=? WHERE id=?').run('2025-01-01T09:00:00+09:00', first.v.id);
+  s.close();
+  const reopened = openStore(at);
+  try { assert.equal(reopened.project('demo').versions[1].date, '2025-01-01T00:00:00.000Z'); }
+  finally { reopened.close(); }
+});
+
+test('The last file of a published version cannot be deleted', t => {
+  const { s, current } = sandbox(t);
+  const { file } = publishAt(s, current(), '1', '2025-01-01');
+  assert.throws(() => s.deleteFile(file.id), { status: 409 });
+  assert.equal(current().latest.files.length, 1);
+  s.saveVersion(current(), '1', { published: false });
+  s.deleteFile(file.id);
+  assert.equal(current().versions[0].files.length, 0);
+});
+
+test('List date follows edits, unpublishing, and deleting the newest version', t => {
+  const { s, current } = sandbox(t);
+  const { v } = publishAt(s, current(), '1', '2025-01-01');
+  publishAt(s, current(), '2', '2025-02-01');
+  s.saveVersion(current(), '1', { date: '2025-03-01' });
+  assert.equal(current().updated, current().latest.date);
+  s.saveVersion(current(), '1', { published: false });
+  assert.equal(current().updated, current().latest.date);
+  s.saveVersion(current(), '1', { published: true });
+  s.deleteVersion(v.id);
+  assert.equal(current().updated, current().latest.date);
+});
+
+test('Unknown uploads need explicit compatibility before publishing', async () => {
+  const at = 'demo/versions/unknown', file = at + '/files/Unknown.jar';
+  const put = await api('PUT', file, Buffer.from('unknown'));
+  assert.equal(put.status, 201);
+  assert.deepEqual((await put.json()).loaders, []);
+  assert.equal((await api('PATCH', at, '{"published":true}')).status, 409);
+  assert.equal((await api('PUT', file + '?loaders=paper&mc=1.21.8', Buffer.from('unknown'))).status, 201);
+  assert.equal((await api('PATCH', at, '{"published":true}')).status, 200);
+  const retry = await api('PUT', file, Buffer.from('unknown'));
+  assert.equal(retry.status, 201);
+  assert.deepEqual((await retry.json()).loaders, ['paper']);
+});
+
+test('Bad PATCH field types are rejected before changing a release', async () => {
+  for (const value of [[], { published: 'false' }, { published: 1 }, { date: null }, { changelog_en: [] }])
+    assert.equal((await api('PATCH', 'demo/versions/1.0.0', JSON.stringify(value))).status, 400);
+});
+
+test('The watcher follows the next page and keeps deletion markers', async t => {
+  const { s, current } = sandbox(t);
+  const url = 'https://api.github.com/repos/AxAce67/Demo/releases?page=2';
+  const get = async at => at === url ? Response.json([tag]) : at.includes('api.github.com')
+    ? Response.json([], { headers: { link: `<${url}>; rel="next"` } })
+    : at.endsWith('.jar') ? new Response(artifact) : new Response('', { status: 404 });
+  const w = releaseWatcher(s, { get });
+  await w.check();
+  assert.equal(current().versions.length, 1);
+  s.deleteVersion(current().versions[0].id);
+  assert.deepEqual((await w.check()).added, []);
+});
+
+test('An extra release asset or a replaced digest is reported without modifying stored files', async t => {
+  const { s, current } = sandbox(t);
+  const list = [tag], w = mockSync(s, { list, files: { 'Demo-2.0.jar': artifact } });
+  await w.check();
+  const original = current().versions;
+  for (const assets of [[...tag.assets, { ...tag.assets[0], name: 'Extra.jar' }],
+    [{ ...tag.assets[0], digest: 'sha256:' + '1'.repeat(64) }]]) {
+    list[0] = { ...tag, assets };
+    assert.equal((await w.check()).errors.length, 1);
+    assert.deepEqual(current().versions, original);
+  }
+});
+
+function migration(t) {
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-import-'));
+  t.after(() => fs.rmSync(at, { recursive: true, force: true }));
+  const data = path.join(at, 'data'), files = path.join(at, 'releases');
+  fs.mkdirSync(files);
+  const project = { title: 'Fixture', id: 'fixture', slug: 'fixture', source_url: 'https://github.com/AxAce67/Fixture', license: { id: 'MIT' }, status: 'approved' };
+  fs.writeFileSync(path.join(at, 'mr-projects.json'), JSON.stringify([project]));
+  const item = (number, status, name = 'Demo.jar') => {
+    const bytes = jar(number);
+    fs.writeFileSync(path.join(files, number + '.jar'), bytes);
+    return { version_number: number, date_published: '2026-01-01T00:00:00Z', status, version_type: 'release',
+      loaders: ['paper'], game_versions: ['1.21.8'], files: [{ filename: name, hashes: { sha512: createHash('sha512').update(bytes).digest('hex') } }] };
+  };
+  const run = versions => {
+    fs.writeFileSync(path.join(at, 'mr-v-fixture.json'), JSON.stringify(versions));
+    return execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../scripts/import.js'), at],
+      { env: { ...process.env, DATA_DIR: data }, encoding: 'utf8', stdio: 'pipe' });
+  };
+  const read = () => {
+    const db = openStore(data);
+    try { return db.project('fixture', { drafts: true }); } finally { db.close(); }
+  };
+  return { item, run, read };
+}
+
+test('Import ignores archived and draft releases and never publishes the project', t => {
+  const { item, run, read } = migration(t);
+  run([item('1', 'archived'), item('2', 'draft'), item('3', 'listed')]);
+  assert.deepEqual(read().versions.map(v => v.number), ['3']);
+  run([item('4', 'listed')]);
+  assert.equal(read().published, 0);
+});
+
+test('A failed multi-file import is retryable and never leaves half a version', t => {
+  const { item, run, read } = migration(t);
+  const a = item('1+paper', 'listed', 'A.jar'), b = item('1+mod', 'listed', 'B.jar');
+  assert.throws(() => run([a, { ...b, loaders: ['unsupported'] }]));
+  assert.deepEqual(read().versions, []);
+  run([a,b]);
+  assert.equal(read().latest.files.length, 2);
+  assert.match(run([a,b,item('1+extra','listed','C.jar')]), /C\.jar/);
+  assert.equal(read().latest.files.length, 2);
+});
+
+async function distribution(t, bytes = artifact) {
+  const { s, current, keep } = sandbox(t);
+  const kept = await keep(bytes), v = s.saveVersion(current(), '1', {});
+  s.addFile(v, { name: 'Demo.jar', ...kept, games: ['1.21.8'], loaders: ['paper'] });
+  s.saveVersion(current(), '1', { published: true });
+  const host = http.createServer(createApp(s));
+  await new Promise(resolve => host.listen(0, '127.0.0.1', resolve));
+  t.after(() => { host.close(); host.closeAllConnections(); });
+  const origin = 'http://127.0.0.1:' + host.address().port;
+  return { s, current, origin, url: origin + '/files/demo/1/Demo.jar', file: s.blobPath(kept.hash), kept };
+}
+
+test('A missing or truncated download fails before HEAD, GET and conditional requests', async t => {
+  const { current, file, kept, url } = await distribution(t);
+  fs.unlinkSync(file);
+  assert.equal((await fetch(url, { method: 'HEAD' })).status, 503);
+  assert.equal((await fetch(url)).status, 503);
+  fs.writeFileSync(file, 'tiny');
+  assert.equal((await fetch(url, { headers: { 'if-none-match': '"' + kept.hash + '"' } })).status, 503);
+  assert.equal(current().downloads, 0);
+  fs.writeFileSync(file, artifact);
+  assert.equal((await fetch(url, { method: 'HEAD' })).status, 200);
+  assert.equal(current().downloads, 0);
+  assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), artifact);
+  assert.equal(current().downloads, 1);
+});
+
+test('An aborted download is not counted or deduplicated against the retry', async t => {
+  const bytes = Buffer.alloc(12 << 20, 65);
+  const { current, url } = await distribution(t, bytes);
+  await new Promise((resolve, reject) => {
+    http.get(url, { headers: { 'user-agent': 'test' } }, r => {
+      r.once('data', () => r.destroy());
+      r.once('close', resolve);
+    }).on('error', reject);
+  });
+  assert.equal((await fetch(url, { method: 'HEAD' })).status, 200);
+  assert.equal(current().downloads, 0);
+  assert.equal((await (await fetch(url)).arrayBuffer()).byteLength, bytes.length);
+  assert.equal(current().downloads, 1);
+});
+
+test('Counting and duplicate suppression roll over together at midnight in Japan', async t => {
+  const { s, current, url } = await distribution(t);
+  const day = s.today;
+  let clock;
+  s.today = () => day(0, Date.parse(clock));
+  for (clock of ['2026-01-01T23:59Z', '2026-01-02T00:01Z', '2026-01-02T14:59Z', '2026-01-02T15:00Z'])
+    await (await fetch(url)).arrayBuffer();
+  assert.equal(current().downloads, 2);
+  assert.deepEqual(s.db.prepare('SELECT day,count FROM daily ORDER BY day').all().map(r => [r.day, r.count]),
+    [['2026-01-02', 1], ['2026-01-03', 1]]);
+});
+
+test('Background verification notices same-size corruption and the next clean pass recovers', async t => {
+  const { s, file, origin, kept } = await distribution(t);
+  assert.deepEqual(await s.verifyFiles(), []);
+  fs.writeFileSync(file, Buffer.alloc(artifact.length));
+  assert.equal(s.filesOk(), true);
+  assert.deepEqual(await s.verifyFiles(), [kept.hash]);
+  assert.equal((await fetch(origin + '/health/files')).status, 503);
+  fs.writeFileSync(file, artifact);
+  assert.deepEqual(await s.verifyFiles(), []);
+  assert.equal(s.filesOk(), true);
+  s.db.exec('DELETE FROM files');
+  assert.equal(s.filesOk(), false);
+});
+
+test('Successful listing cannot hide three consecutive failed imports, then recovers', async t => {
+  const { s } = sandbox(t), files = {};
+  const watcher = mockSync(s, { list: [tag], files });
+  for (let n = 1; n <= 3; n++) {
+    const { projects: [row] } = await watcher.check();
+    assert.ok(row.read && !row.saved);
+    assert.equal(row.failures, n);
+    assert.equal(watcher.working(), n < 3);
+  }
+  files['Demo-2.0.jar'] = artifact;
+  const { projects: [row] } = await watcher.check();
+  assert.ok(row.saved);
+  assert.equal(row.failures, 0);
+  assert.equal(watcher.working(), true);
+});
+
+test('Repeatedly held text is distinguished from errors and reported until released', async t => {
+  const { s, current } = sandbox(t);
+  s.saveProject('demo', { ...current(), body_en: 'Old' });
+  const files = { 'en.md': 'New', 'CHANGELOG.md': '## 9.0' };
+  const watcher = mockSync(s, { files });
+  for (let i = 0; i < 3; i++) await watcher.check();
+  assert.equal(watcher.status.projects[0].held, 3);
+  assert.equal(watcher.status.projects[0].failures, 0);
+  assert.equal(watcher.working(), false);
+  delete files['CHANGELOG.md'];
+  await watcher.check();
+  assert.equal(watcher.working(), true);
+  assert.equal(current().body_en, 'New');
+});
+
+test('Manual and automatic language variants occupy one slot in either order', async () => {
+  const { imagesFor } = await import('../src/images.js');
+  const ja = { path: 'a-ja.png', locale: 'ja' }, en = { path: 'a-en.png' }, other = { path: 'b.png' };
+  for (const list of [[ja, other, en], [en, other, ja]]) {
+    assert.deepEqual(imagesFor(list, 'ja'), [ja, other]);
+    assert.deepEqual(imagesFor(list, 'en'), [en, other]);
+  }
+});
+
+test('List and detail agree, streamed downloads and media bypass catalog hydration', async t => {
+  const { s, current, origin, url } = await distribution(t);
+  const { hash } = await s.keep((async function* () { yield image; })());
+  s.addImage(current().id, hash);
+  s.saveVersion(current(), 'draft', {});
+  for (const drafts of [true, false]) assert.deepEqual(s.projects({ drafts })[0], s.project('demo', { drafts }));
+  const response = await fetch(origin + '/', { headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(response.headers.get('content-encoding'), 'gzip');
+  assert.match(await response.text(), /Demo/);
+  s.project = s.projects = () => assert.fail('unexpected hydration');
+  for (const [path, bytes] of [[url, artifact], [origin + '/media/' + hash, image]]) {
+    const r = await fetch(path);
+    assert.equal(Number(r.headers.get('content-length')), bytes.length);
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), bytes);
+  }
 });
