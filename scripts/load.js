@@ -74,14 +74,14 @@ async function run(port, clients, count) {
       const at = performance.now();
       try {
         const r = await fetch('http://127.0.0.1:' + port + route, { signal: AbortSignal.timeout(15000),
-          headers: { 'user-agent': 'Mozilla/5.0 (CraftShelf load test)', 'sec-fetch-user': '?1', 'sec-fetch-dest': 'document', 'accept-encoding': 'gzip', 'x-load-client': distinct ? clients + '-' + index : 'same' } });
+          headers: { 'user-agent': 'Mozilla/5.0 (CraftShelf load test)', 'sec-fetch-user': '?1', 'sec-fetch-dest': 'document', 'accept-encoding': 'gzip', 'x-load-client': distinct ? `2001:db8:${clients}::${index.toString(16)}` : '192.0.2.1' } });
         const data = Buffer.from(await r.arrayBuffer());
         const elapsed = performance.now() - at;
         const valid = kind === 'image' || kind === 'file' ? digest(data) === expected : data.includes(expected);
         if (r.status !== 200 || !valid) throw new Error(route + ' invalid response ' + r.status);
         samples.push(elapsed);
         (groups[kind] ??= []).push(elapsed);
-      } catch (error) { if (!errors++) console.error(error.message); }
+      } catch (error) { if (!errors++) console.error(error.message, error.cause?.code ?? ''); }
     }
   }
   await Promise.all(Array.from({ length: clients }, client));

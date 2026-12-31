@@ -176,7 +176,7 @@ export function statsPage(c, projects, { sources, batches }, external) {
   const metric = (m, id, label) => html`<td class="n" data-label="${label}">${!id ? '対象外' : !m ? '未取得' :
     html`${m.value ?? '—'}${m.at && html`<small>${stamp(new Date(m.at).toISOString())}</small>`}${m.error && html`<small class="warn">${m.error === 'HTTP 404' ? '非公開・未取得' : m.error}${m.at ? '（前回値）' : ''}</small>`}`}</td>`;
   return page(c, '配布統計', html`<p class="crumb"><a href="/admin">管理</a> / 配布統計</p>
-<div class="bar"><h1>配布統計</h1><form method="post" action="/admin/stats"><button class="button">外部の統計を取得</button></form></div>
+<div class="bar"><h1>配布統計</h1><a class="button plain" href="/admin/downloads">ダウンロード履歴</a><form method="post" action="/admin/stats"><button class="button">外部の統計を取得</button></form></div>
 <section class="panel stats"><h2>配布先ごとの累計</h2>
 <p class="hint">各サービスの数え方が異なるため、合算していません。Bukkit と Velocity は bStats の稼働サーバー数です。日時は日本時間です。</p>
 <div class="scroll"><table class="grid"><thead><tr><th>作品</th><th class="n">CraftShelf</th><th class="n">GitHub</th><th class="n">Modrinth</th><th class="n">Bukkit</th><th class="n">Velocity</th></tr></thead><tbody>
@@ -195,4 +195,31 @@ ${batches.map(b => html`<details><summary>${b.day} の検証疑い　${b.entries
 ${counts.map(({ p }) => html`<details class="breakdown" id="project-${p.id}"><summary>${p.name}　${p.downloads} 件</summary>
 ${p.versions.map(v => html`<details><summary>v${v.number}　${v.files.reduce((n,f) => n + f.downloads, 0)} 件</summary>
 ${v.files.map(f => html`<div><span>${f.name}</span><strong>${f.downloads}</strong></div>`)}</details>`)}</details>`)}</section>`);
+}
+
+const sourceNames = { browser: '直リンク等', site: 'サイト内', admin: '管理者', robot: '自動取得等',
+  prefetch: '先読み', craftmcp: 'CraftMCP', tool: 'ツール', verify: '検証' };
+const outcomes = { counted: '公開 +1', separate: '別集計', repeat: '同日重複', cached: 'キャッシュ', aborted: '中断',
+  excluded: '対象外', capacity: '重複判定上限', error: '集計失敗', stale: 'ファイル変更' };
+
+export function downloadHistory(c, { slug, only, flagged, rows, next }, projects) {
+  const base = '/admin/downloads';
+  const url = (flag, before) => base + '?' + new URLSearchParams({ project: slug, flag: flag ? '1' : '0', ...(before && { before }) });
+  const time = ms => new Date(ms + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+  return page(c, 'ダウンロード履歴', html`<p class="crumb"><a href="/admin/stats">配布統計</a> / ダウンロード履歴</p>
+<div class="bar"><h1>ダウンロード履歴</h1>
+<form class="bar" method="get" action="${base}"><label>作品 <select name="project"><option value="">すべて</option>
+${projects.map(p => html`<option value="${p.slug}"${on(p.slug === slug, 'selected')}>${p.name}</option>`)}</select></label>
+<input type="hidden" name="flag" value="${only ? 1 : 0}"><button class="button plain">表示</button></form></div>
+<section class="panel stats"><div class="bar"><h2>${only ? '要確認' : '取得履歴'} · 過去30日間</h2>
+<a href="${url(!only)}">${only ? 'すべて表示' : '要確認のみ表示（' + flagged + '件）'}</a></div>
+<p class="hint">日本時間・新しい順。取得時の判定です。同じ IP から10分で10種類以上、または同じ作品で1時間に3版以上かつ12種類以上のファイルが公開数に加算されると「要確認」と表示します。公開数は自動では減りません。</p>
+<p class="hint">国とネットワーク番号（AS）は配信元から届いた場合のみ表示します。接続情報は本人や利用者数を示すものではありません。</p>
+${rows.length ? html`<div class="scroll"><table class="grid history"><thead><tr><th>日時・作品</th><th>ファイル</th><th>接続元</th><th>環境・参照元</th><th>経路・判定</th></tr></thead><tbody>
+${rows.map(r => html`<tr><td data-label="日時・作品">${time(r.at)}<small>${r.slug} · ${r.version}</small></td>
+<td data-label="ファイル">${r.name}</td><td data-label="接続元">${r.ip || '不明'}<small>${r.country || '—'} ${r.asn && 'AS' + r.asn}</small></td>
+<td data-label="環境・参照元">${r.client || '不明'}<small>${r.host || '参照元なし'}</small></td>
+<td data-label="経路・判定">${sourceNames[r.source]}<small>${outcomes[r.result]}</small>
+${r.flag && html`<strong class="warn">要確認 · ${r.flag === 'ip' ? '同一IP' : '複数版'}</strong>`}</td></tr>`)}</tbody></table></div>` : '該当する取得はありません。'}
+${next && html`<p><a href="${url(only, next)}">さらに古い履歴 →</a></p>`}</section>`);
 }

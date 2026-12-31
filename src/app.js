@@ -69,6 +69,10 @@ export function createApp(store, releases, stats = externalStats()) {
       return go(res, '/admin');
     }
     if (!c.admin) { if (req.method === 'PUT') throw new Bad('ログインし直してください', 401); return go(res, '/admin/login'); }
+    if (parts[0] === 'downloads') {
+      if (post) throw new Bad('method not allowed', 405);
+      return page(res, admin.downloadHistory(c, store.downloadLog.list(url.searchParams), store.projects({ drafts: true })));
+    }
     if (parts[0] === 'stats') {
       if (post) {
         await stats.refresh(store.projects({ drafts: true }));

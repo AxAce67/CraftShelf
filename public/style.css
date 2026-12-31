@@ -289,3 +289,10 @@ html{scroll-padding-top:112px}
 .shot-label a,#download .hint .rest{color:var(--accent);flex:none}
 .shot-label a:hover,#download .rest:hover{text-decoration:underline}
 @media(max-width:380px){.refine{gap:6px}.refine .button{padding-inline:8px}}
+.stats .history td { overflow-wrap:anywhere; white-space:normal; max-width:24rem }
+@media (max-width: 760px) {
+  .stats .history tr { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 14px }
+  .stats .history td:nth-child(2) { grid-column:1/-1 }
+  .stats .history td:last-child { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:baseline; gap:6px }
+  .stats .history td:last-child small { font-size:14px }
+}

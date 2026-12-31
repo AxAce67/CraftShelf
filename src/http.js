@@ -26,6 +26,6 @@ export const send = (res, status, type, data, headers = {}) => {
   }
   res.writeHead(status, { 'content-type': type, ...headers }); res.end(data);
 };
-export const page = (res, h, status = 200) => send(res, status, 'text/html; charset=utf-8', String(h), { 'cache-control': 'no-cache, no-transform' }); // no-transform: a proxy must not add scripts (Cloudflare's analytics)
+export const page = (res, h, status = 200) => send(res, status, 'text/html; charset=utf-8', String(h), { 'cache-control': res.hasHeader('cache-control') ? 'private, no-store, no-transform' : 'no-cache, no-transform' }); // no-transform: a proxy must not add scripts (Cloudflare's analytics)
 export const json = (res, o, status = 200) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(o), { 'cache-control': 'no-cache' });
 export const go = (res, to) => { res.writeHead(303, { location: to }); res.end(); };

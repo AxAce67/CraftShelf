@@ -1078,3 +1078,95 @@ test('List, details, history and dialog keep a compatible older Fabric selection
   const mismatch = await (await fetch(origin + '/p/demo?mc=1.21.8&on=fabric')).text();
   assert.match(mismatch, /data-reset-pick/);
 });
+
+test('Download history is owner only, uncached, and omits raw headers and page paths', async t => {
+  const { s, origin, url, current } = await distribution(t);
+  const headers = { ...browserHeaders, 'user-agent': 'Mozilla/5.0 (Windows) Chrome/151 hidden-UA', referer: 'https://outside.example/private?id=secret' };
+  for (const options of [{ headers }, { headers }, { headers: { ...headers, 'x-craftshelf-purpose': 'verify' } },
+    { headers: { 'user-agent': 'Googlebot' } }, { headers, method: 'HEAD' }]) await (await fetch(url, options)).arrayBuffer();
+  const history = origin + '/admin/downloads';
+  assert.equal((await fetch(history, { redirect: 'manual' })).status, 303);
+  const res = await fetch(history, { headers: { cookie: 'shelf=' + s.newSession() } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('cache-control'), /no-store/);
+  const text = await res.text();
+  for (const value of ['127.0.0.1', 'outside.example', 'Chrome / Windows', '同日重複', '検証', '対象外', 'Demo.jar']) assert.ok(text.includes(value), value);
+  assert.doesNotMatch(text, /hidden-UA|private\?id=secret/);
+  assert.doesNotMatch(await (await fetch(origin + '/api/v1/projects')).text(), /outside.example|hidden-UA|downloadLog/);
+  assert.equal(current().downloads, 1);
+  assert.deepEqual(s.downloadLog.list(new URLSearchParams()).rows.map(r => r.result), ['excluded','separate','repeat','counted']);
+});
+
+test('Review bursts across addresses and midnight, ignore tools, expire on time, keep IPs out of backups', t => {
+  const { s, at } = sandbox(t);
+  const now = Date.parse('2026-12-31T15:01:00Z'), info = { client: '', host: '', country: '', asn: '' };
+  const write = (slug, i, ip, result = 'counted') => s.downloadLog.record(
+    { slug, number: String(i % 3), name: i + '.jar' }, { ...info, ip }, 'browser', result, now - (12 - i) * 30000);
+  const list = (q = '') => s.downloadLog.list(new URLSearchParams(q), now);
+  for (let i = 0; i < 11; i++) write('demo', i, '192.0.2.' + i);
+  write('demo', 11, '192.0.2.11', 'separate');
+  assert.equal(list().flagged, 0);
+  write('demo', 11, '192.0.2.11');
+  assert.equal(list('flag=1').rows.length, 12);
+  for (let i = 0; i < 10; i++) write('other', i, '2001:db8::5');
+  assert.equal(list('project=other').flagged, 10);
+  assert.equal(list('flag=1').rows[0].flag, 'ip');
+  for (let i = 0; i < 50; i++) write('popular', 0, '203.0.113.' + i);
+  assert.equal(list('project=popular').flagged, 0);
+  assert.equal(list('before=' + list().next).rows.length, 23);
+  s.backup();
+  assert.ok(!fs.readFileSync(path.join(at, 'backups', 'shelf-' + s.today() + '.db')).includes('2001:db8::5'));
+  s.downloadLog.prune(now + 30 * 86400000);
+  assert.equal(list().rows.length, 0);
+});
+
+test('Reviewed browser adjustments restore source totals without affecting later downloads', t => {
+  const { s, current, at } = sandbox(t);
+  publishAt(s, current(), '1', '2026-01-01');
+  const file = s.downloadFile('demo', '1', 'Demo.jar');
+  s.countDownload(file, s.today(), 'browser');
+  const manifest = path.join(at, 'batch.json');
+  const run = action => execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../scripts/reclassify.js'), action, s.today(), manifest],
+    { env: { ...process.env, DATA_DIR: at }, stdio: 'pipe' });
+  for (const source of [undefined, 'site', 'browser']) {
+    fs.writeFileSync(manifest, JSON.stringify([{ ...file, source, delta: 1 }]));
+    if (source !== 'browser') assert.throws(() => run('apply'));
+    else run('apply');
+  }
+  assert.equal(current().downloads, 0);
+  assert.equal(s.downloadReport().sources[0].n, 0);
+  s.countDownload(file, s.today(), 'browser');
+  run('undo');
+  assert.equal(s.downloadReport().sources[0].n, 2);
+  assert.equal(current().downloads, 2);
+});
+
+test('Download metadata honors the configured proxy and keeps no full URL or raw agent', async t => {
+  const { config } = await import('../src/config.js');
+  const { clientInfo } = await import('../src/download-log.js');
+  const before = config.ipHeader;
+  t.after(() => { config.ipHeader = before; });
+  const ip = '2001:db8::42';
+  const h = { 'cf-connecting-ip': ip, 'cf-ipcountry': 'JP', 'cf-asn': '64496',
+    'user-agent': 'Mozilla/5.0 (iPhone) Mobile Safari/604.1', referer: 'https://x:y@example.org:444/hidden?secret#private' };
+  config.ipHeader = '';
+  assert.equal(clientInfo(ip, h).country, '');
+  config.ipHeader = 'cf-connecting-ip';
+  assert.deepEqual(clientInfo(ip, h), { ip, country: 'JP', asn: '64496', client: 'Safari / iOS', host: 'example.org' });
+  assert.equal(clientInfo('unknown', h).ip, '');
+  assert.equal(clientInfo(ip, { referer: 'file:///Users/private' }).host, '');
+});
+
+test('Download history stays inside a private cache directory and ages out across restarts', async t => {
+  const { at, s } = sandbox(t);
+  const folder = path.join(at, 'download-history');
+  assert.match(fs.readFileSync(path.join(folder, 'CACHEDIR.TAG'), 'utf8'), /^Signature: 8a477f597d28d172789f06886806bc55/);
+  assert.equal(fs.statSync(path.join(folder, 'download-log.db')).mode & 0o077, 0);
+  const info = { ip: '192.0.2.5', host: '', client: '', asn: '', country: '' };
+  const file = { name: 'demo.jar', slug: 'demo', number: '1' };
+  for (const age of [31, 1]) s.downloadLog.record(file, info, 'browser', 'counted', Date.now() - age * 86400000);
+  s.close();
+  const back = openStore(at);
+  try { assert.equal(back.downloadLog.list(new URLSearchParams(), Date.now() - 2 * 86400000).rows.length, 1); }
+  finally { back.close(); }
+});

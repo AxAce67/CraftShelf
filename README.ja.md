@@ -29,7 +29,7 @@ npm test
 ログインのメールアドレスとパスワードは、管理画面の「ログイン情報」で変えられます。メールアドレスを決めるまでは、パスワードだけでログインします。
 忘れたときは `npm run password`（メールアドレスも変えるなら `npm run password -- you@example.com`）で決め直せます。
 
-データ（作品、jar、画像、ダウンロード数）は `data/` にまとまっています。バックアップはこのフォルダだけで足ります。
+データ（作品、jar、画像、ダウンロード数）は `data/` にまとまっています。バックアップでは `data/download-history/` を除外してください。
 
 毎日 1 回、データベースの控えを `data/backups/` に作り、7 日分を残します。動かしたまま `data/` をコピーするときも、この控えは必ず使えます。
 戻すときは、サイトを止めて `npm run restore`（戻せる日の一覧）、`npm run restore -- 2026-12-22` を実行します。
@@ -89,6 +89,8 @@ docker exec -it <コンテナ> node scripts/password.js
 管理画面の「配布統計」で CraftMCP、その他のツール、検証を別々に確認できます。これらは公開カウントの対象外です。種類ごとに同じ重複除外を行います。管理者のログイン中の取得、HEAD、304、途中切断、検出したクローラーは加算しません。自動検証で実ファイルを取得するときは `X-CraftShelf-Purpose: verify` を付けます。
 
 外部統計は管理者が取得ボタンを押したときに読み込みます。GitHub のリリース配布物、Modrinth の作品別ダウンロード、bStats の Bukkit・Velocity の最新サーバー数は別々に表示します。公開 API で読めない作品には必要に応じてサーバー側の環境変数 `MODRINTH_READ_TOKEN` に閲覧用の鍵を設定します。設定なしでも公開データを取得できます。対応表は `src/statistics.js` にあります。
+
+管理画面の「配布統計」からダウンロード履歴を開けます。ファイル取得の IP、日時、版・ファイル、環境、参照元ホスト、判定を download-log.db に30日間保存します。このディレクトリは CACHEDIR.TAG を置いて restic の --exclude-caches の対象にしています。プロキシのヘッダーは接続元を制限した環境でのみ使用してください。cf-connecting-ip 設定時は CF-IPCountry と任意の CF-ASN を参考表示します。10分で同じ IP から10種類以上、または1時間で同じ作品の3版以上・12種類以上を取得すると要確認になります。自動減算はしません。経路記録後の補正では各項目に source（site または browser）を指定してください。
 
 誤集計を補正するときは先に DB をバックアップします。`DATA_DIR` を指定し、`node scripts/reclassify.js check YYYY-MM-DD manifest.json` で差分を確認します。入力は `slug`、`number`、`name`、`sha256`、`delta`（1）の配列です。`check` を `apply` に変えると各ファイルから 1 件ずつ日別集計と一緒に検証疑いへ移し、`node scripts/reclassify.js undo YYYY-MM-DD` で戻せます。日ごとに 1 回だけ適用できます。
 

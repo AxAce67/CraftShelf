@@ -31,15 +31,17 @@ export function publicCatalog(store) {
     countDownload(file, day, source) {
       const change = store.countDownload(file, day, source);
       // Both revisions were sampled under the same write lock. Never skip an intervening edit.
-      if (!change || change.before !== revision) return;
-      if (!change.counted) { revision = change.after; return; }
+      if (!change) return false;
+      if (change.before !== revision) return true;
+      if (!change.counted) { revision = change.after; return true; }
       const project = bySlug.get(file.slug);
       const version = project?.versions.find(v => v.id === file.version_id);
       const cached = version?.files.find(f => f.id === file.id);
-      if (!cached) return; // A rename during transfer requires a fresh read.
+      if (!cached) return true; // A rename during transfer requires a fresh read.
       cached.downloads++;
       project.downloads++;
       revision = change.after;
+      return true;
     },
     games() {
       refresh();

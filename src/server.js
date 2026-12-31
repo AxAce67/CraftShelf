@@ -11,6 +11,9 @@ server.requestTimeout = 10 * 60e3; // room for large uploads
 server.listen(config.port, config.host, () => console.log(`${config.name}: http://${config.host}:${config.port}`));
 const backup = () => { try { store.backup(); } catch (e) { console.error(new Date().toISOString(), 'backup failed', e); } };
 backup();
+setInterval(() => {
+  try { store.downloadLog.prune(); } catch { console.error('Download history cleanup failed'); }
+}, 60000).unref();
 async function verify() {
   let delay = 600e3;
   try {

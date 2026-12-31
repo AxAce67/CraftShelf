@@ -3,6 +3,7 @@ import { pipeline } from 'node:stream/promises';
 import fs from 'node:fs';
 import { imageType } from './images.js';
 import { config } from './config.js';
+import { clientInfo } from './download-log.js';
 import { Bad } from './store.js';
 
 /** Crawlers fetch every link. They say so, or claim to be a browser without the headers that every browser sends. */
@@ -11,7 +12,7 @@ export const isRobot = h => {
   return !agent || /bot|crawl|spider|scan|preview|headless|monitor/i.test(agent) || (/^Mozilla/.test(agent) && !h['sec-fetch-mode']);
 };
 
-// Classify the request, not the person. Never persist headers or a visitor identifier.
+// Classification is based on what the client reports.
 export function downloadSource(h) {
   if (h['x-craftshelf-purpose'] === 'verify') return 'verify';
   if (isRobot(h) || /prefetch|prerender/i.test([h.purpose, h['sec-purpose']].join(' '))) return null;
@@ -32,12 +33,22 @@ export function createDownloadHandler(store, ipOf, countDownload) {
   function record(key, file, source) {
     const today = store.today();
     if (today !== day) { day = today; seen.clear(); }
-    if (seen.has(key) || seen.size >= 1e6) return;
-    countDownload(file, today, source);
+    if (seen.has(key)) return 'repeat';
+    if (seen.size >= 1e6) return 'capacity';
+    if (!countDownload(file, today, source)) return 'stale';
     seen.add(key);
+    return source === 'site' || source === 'browser' ? 'counted' : 'separate';
   }
 
   return async function streamBlob(req, res, hash, file = null, isAdmin = false) {
+    const info = file && req.method === 'GET' ? clientInfo(ipOf(req), req.headers) : null;
+    const kind = info && !isAdmin && downloadSource(req.headers);
+    const label = kind || (isAdmin ? 'admin' : isRobot(req.headers) ? 'robot' : 'prefetch');
+    function log(result) {
+      if (!info) return;
+      try { store.downloadLog.record(file, info, label, result); }
+      catch { console.error('Download history write failed'); }
+    }
     const handle = await fs.promises.open(store.blobPath(hash), 'r').catch(() => {
       throw new Bad('File unavailable', 503);
     });
@@ -45,7 +56,7 @@ export function createDownloadHandler(store, ipOf, countDownload) {
       const stat = await handle.stat();
       if (!stat.isFile() || !stat.size || (file && stat.size !== file.size)) throw new Bad('File unavailable', 503);
       const etag = `"${hash}"`;
-      if (req.headers['if-none-match'] === etag) { res.writeHead(304, { etag }); res.end(); return; }
+      if (req.headers['if-none-match'] === etag) { log('cached'); res.writeHead(304, { etag }); res.end(); return; }
       const headers = { 'content-length': stat.size, etag };
       if (file) {
         headers['content-disposition'] = `attachment; filename="${file.name}"`;
@@ -59,15 +70,17 @@ export function createDownloadHandler(store, ipOf, countDownload) {
       }
       res.writeHead(200, headers);
       if (req.method === 'HEAD') { res.end(); return; }
-      const kind = file && !isAdmin && downloadSource(req.headers);
       const group = kind === 'site' ? 'browser' : kind;
       const key = kind && createHash('sha256').update(salt).update(`${ipOf(req)} ${file.id} ${file.sha256} ${group}`).digest('base64').slice(0, 16);
       const source = handle.createReadStream({ start: 0, end: stat.size - 1, highWaterMark: 256 * 1024 });
-      if (key) res.once('finish', () => {
-        if (source.bytesRead !== file.size) return;
-        try { record(key, file, kind); }
-        catch (e) { console.error('download count failed', e); }
-      });
+      if (info) {
+        res.once('close', () => { if (!res.writableFinished) log('aborted'); });
+        res.once('finish', () => {
+          if (source.bytesRead !== file.size) return log('aborted');
+          try { log(key ? record(key, file, kind) : 'excluded'); }
+          catch { log('error'); console.error('Download count failed'); }
+        });
+      }
       try { await pipeline(source, res); }
       catch (e) { if (e.code === 'ERR_STREAM_PREMATURE_CLOSE' || e.code === 'ECONNRESET') return; throw e; }
     } finally { await handle.close(); }

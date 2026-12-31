@@ -1,3 +1,4 @@
+import { openDownloadLog } from './download-log.js';
 // Everything that is kept: the database and the uploaded files. Pages and the API both go through here.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
@@ -138,12 +139,14 @@ export function openStore(dir = config.data) {
     });
   }
   let integrity = true;
+  const downloadLog = openDownloadLog(dir);
   const S = {
+    downloadLog,
     db, tx, blobPath, now, today,
     revision() {
       return q('SELECT total_changes() AS n').get().n + ':' + q('PRAGMA data_version').get().data_version;
     },
-    close: () => { cache.clear(); db.close(); },
+    close: () => { cache.clear(); downloadLog.close(); db.close(); },
 
     // Projects
     projects({ drafts = false } = {}) {
@@ -162,7 +165,7 @@ export function openStore(dir = config.data) {
       return live;
     },
     downloadFile(slug, number, name, drafts = false) {
-      return q(`SELECT p.id project_id, p.slug, f.version_id, f.id, f.name, f.size, f.sha256 FROM projects p
+      return q(`SELECT p.id project_id, p.slug, v.number, f.version_id, f.id, f.name, f.size, f.sha256 FROM projects p
         JOIN versions v ON v.project_id=p.id JOIN files f ON f.version_id=v.id
         WHERE p.slug=? AND v.number=? AND f.name=? AND (? OR (p.published=1 AND v.published=1))`)
         .get(slug, number, name, Number(drafts));

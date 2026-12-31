@@ -27,6 +27,15 @@ try {
     const row = match.get(item.slug, item.number, item.name, item.sha256);
     if (!row || item.delta !== 1 || ids.has(row.id) || row.downloads + change < 0 ||
         (undo && (item.id !== row.id || item.project_id !== row.project_id))) throw new Error('File mismatch or duplicate');
+    // Preserve source totals alongside the file and day. Older manifests predate source tracking.
+    if (item.source !== undefined) {
+      if (!['site', 'browser'].includes(item.source)) throw new Error('Invalid source');
+      const result = db.prepare('UPDATE download_sources SET count=count+? WHERE day=? AND file_id=? AND source=? AND count+?>=0')
+        .run(change, day, row.id, item.source, change);
+      if (!result.changes) throw new Error('Source mismatch');
+    } else if (!undo && db.prepare("SELECT 1 FROM download_sources WHERE file_id=? AND day=? AND source IN ('site','browser')").get(row.id, day)) {
+      throw new Error('Specify the reviewed source');
+    }
     ids.add(row.id);
     item.id = row.id;
     item.project_id = row.project_id;

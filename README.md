@@ -29,7 +29,7 @@ npm test
 The email and password for signing in can be changed on the admin pages, under "ログイン情報". Until an email is set, the password alone is enough.
 If you forget them, set them again with `npm run password` (with a new email too: `npm run password -- you@example.com`).
 
-All data (works, jars, pictures, download counts) is in `data/`. Backing up that folder is enough.
+All data (works, jars, pictures, download counts) is in `data/`. Exclude `data/download-history/` from backups.
 
 Once a day a copy of the database is made in `data/backups/`, and 7 days are kept. If you copy `data/` while the site is running, this copy is always usable.
 To go back, stop the site and run `npm run restore` (lists the days) or `npm run restore -- 2026-12-22`.
@@ -89,6 +89,8 @@ Public counts include completed browser downloads from the site and direct links
 The admin statistics page lists CraftMCP, other tools and verification requests separately, outside the public count. Each category deduplicates independently. Admin sessions, HEAD, 304, interrupted transfers and detected crawlers are excluded. Use `X-CraftShelf-Purpose: verify` when fetching files for automated verification.
 
 The owner can refresh external metrics on demand. GitHub release asset downloads, Modrinth project downloads and the latest bStats server counts for Bukkit and Velocity are separate. Set the optional server environment variable `MODRINTH_READ_TOKEN` to a read-only token for projects unavailable through the public API. See `src/statistics.js` for repository mappings.
+
+The owner can inspect file GET requests under /admin/downloads. A separate download-log.db retains IPs, timestamps, file details, client families, referring hosts and decisions for 30 days. The history directory has a CACHEDIR.TAG for tools such as restic with --exclude-caches. Trust proxy headers only behind a restricted origin. With cf-connecting-ip configured, CF-IPCountry and optional CF-ASN are hints. Review flags cover ten distinct files per IP in ten minutes or twelve files across three versions of one project in an hour. Flags leave public counts unchanged. For a correction to a tracked download, specify source as site or browser in each manifest entry.
 
 Back up the database before correcting counts. Set `DATA_DIR` and run `node scripts/reclassify.js check YYYY-MM-DD manifest.json` with a reviewed JSON array of entries containing `slug`, `number`, `name`, `sha256` and `delta` (1). Replace `check` with `apply` to move one count per file and the corresponding daily totals into the suspected verification bucket. Run `node scripts/reclassify.js undo YYYY-MM-DD` to restore them. Only one batch per day is allowed.
 
